@@ -113,21 +113,23 @@ final class KeyFlowTests: XCTestCase {
         let shake = app.buttons["home.jar.shake"]
         XCTAssertTrue(shake.waitForExistence(timeout: 10), "球罐视图缺少「摇一摇」")
         let range = app.segmentedControls["home.range"]
-        XCTAssertTrue(range.buttons["本年"].isSelected)
+        XCTAssertTrue(range.buttons["全部"].isSelected)
         let total = app.buttons["home.jar.total"]
         XCTAssertTrue(total.waitForExistence(timeout: 10), "缺少命中球明细入口胶囊")
-        let yearTotal = total.label
+        let allTotal = total.label
 
         range.buttons["本月"].tap()
-        XCTAssertNotEqual(total.label, yearTotal, "球罐应按当前月份统计")
+        XCTAssertNotEqual(total.label, allTotal, "球罐应按当前月份统计")
         style.buttons.element(boundBy: 1).tap()
         XCTAssertTrue(range.buttons["本月"].isSelected)
         style.buttons.element(boundBy: 2).tap()
         XCTAssertTrue(range.buttons["本月"].isSelected)
         style.buttons.element(boundBy: 0).tap()
-        XCTAssertNotEqual(total.label, yearTotal, "切回球罐应保留本月")
+        XCTAssertNotEqual(total.label, allTotal, "切回球罐应保留本月")
         range.buttons["本年"].tap()
-        XCTAssertEqual(total.label, yearTotal)
+        XCTAssertTrue(range.buttons["本年"].isSelected)
+        range.buttons["全部"].tap()
+        XCTAssertEqual(total.label, allTotal)
         RunLoop.current.run(until: Date().addingTimeInterval(1.5))
         capture("home-jar")
 

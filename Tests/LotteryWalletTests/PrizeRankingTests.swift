@@ -114,6 +114,21 @@ final class PrizeRankingTests: XCTestCase {
                        ["直选"])
     }
 
+    /// 福彩3D / 排列3 无中奖注数时直接显示奖级名（直选 / 组三 / 组六），不再拼「固定奖」；
+    /// 有注数时仍照常显示注数，其余彩种零注数保持「0 注」。
+    @MainActor
+    func testFixedPrizeCaptionOmitsPlaceholderWhenCountIsZero() {
+        XCTAssertEqual(DrawPrizeLines.lineCaption(for: entry("直选", count: 0, bonus: "1040"), game: .fc3d), "直选")
+        XCTAssertEqual(DrawPrizeLines.lineCaption(for: entry("组三", count: 0, bonus: "346"), game: .fc3d), "组三")
+        XCTAssertEqual(DrawPrizeLines.lineCaption(for: entry("组六", count: 0, bonus: "173"), game: .fc3d), "组六")
+        XCTAssertEqual(DrawPrizeLines.lineCaption(for: entry("直选", count: 120, bonus: "1040"), game: .fc3d), "直选 120 注")
+
+        XCTAssertEqual(DrawPrizeLines.lineCaption(for: entry("直选奖", count: 7264, bonus: "1040"), game: .pl3), "直选 7264 注")
+        XCTAssertEqual(DrawPrizeLines.lineCaption(for: entry("组选3奖", count: 0, bonus: "346"), game: .pl3), "组三")
+
+        XCTAssertEqual(DrawPrizeLines.lineCaption(for: entry("一等奖", count: 0, bonus: "0"), game: .ssq), "一等奖 0 注")
+    }
+
     /// 八张卡片一个高度：快乐8 加了一行奖级之后，这个值得跟着长，
     /// 而且仍然是所有彩种共用的同一个数。
     func testUnifiedHeightLeavesRoomForTwoPrizeRows() {

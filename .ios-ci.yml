@@ -21,6 +21,9 @@ build_test:
 testflight:
   entitlement_mode: icloud-verified
   entitlements_path: LotteryWallet/Resources/LotteryWallet.entitlements
+  extension_entitlements:
+    DrawNotificationService.appex: DrawNotificationService/DrawNotificationService.entitlements
   icloud_container: iCloud.com.wenjinliu.lotterywallet
   artifact_prefix: lottery-ios-
+  inspect_icloud: true
   acceptance_issue: true

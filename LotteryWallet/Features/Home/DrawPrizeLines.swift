@@ -62,12 +62,18 @@ struct DrawPrizeLines: View {
     }
 
     private func lineCaption(_ entry: PrizeEntry) -> String {
-        let label = prizeLabel(entry)
+        Self.lineCaption(for: entry, game: game)
+    }
+
+    /// 奖级左侧说明：有中奖注数时附注数；3D / 排列3 若数据源未提供注数，
+    /// 直接展示奖级名（直选 / 组三 / 组六），不再拼「固定奖」。
+    static func lineCaption(for entry: PrizeEntry, game: GameKey) -> String {
+        let label = prizeLabel(for: entry, game: game)
         if entry.winningCount > 0 {
             return "\(label) \(entry.winningCount) 注"
         }
         if game == .fc3d || game == .pl3 {
-            return "\(label) · 固定奖"
+            return label
         }
         return "\(label) 0 注"
     }
@@ -82,7 +88,7 @@ struct DrawPrizeLines: View {
 
     /// 快乐8 的奖级名照抄票面；福彩3D / 排列3 统一归整为「直选 / 组三 / 组六」；
     /// 其余彩种收成「一等奖 / 二等奖」。
-    private func prizeLabel(_ entry: PrizeEntry) -> String {
+    static func prizeLabel(for entry: PrizeEntry, game: GameKey) -> String {
         if game == .k8 {
             return Self.chineseHits(in: entry.prizeName)
         }

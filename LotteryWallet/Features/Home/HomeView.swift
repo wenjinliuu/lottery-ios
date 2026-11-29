@@ -24,8 +24,15 @@ struct HomeView: View {
     @Environment(DrawStore.self) private var drawStore
     @Query(sort: \TicketRecord.createdAt, order: .reverse) private var records: [TicketRecord]
 
-    @State private var range: ProfitRange = .year
+    /// 首页默认统计区间为「全部」，并在用户切换「本月 / 本年 / 全部」后跨启动记忆。
+    @AppStorage(HomeRangePreference.key, store: HomeChartStyle.store)
+    private var storedRange = HomeRangePreference.defaultRange.rawValue
     @State private var historicalEnd: Date?
+
+    private var range: ProfitRange {
+        get { HomeRangePreference.resolve(storedRange) }
+        nonmutating set { storedRange = HomeRangePreference.normalize(newValue).rawValue }
+    }
     @State private var pickerYear = 0
     @State private var pickerMonth: Int?
     @State private var pickerAll = false
@@ -711,6 +718,30 @@ enum HomeChartStyle: String {
     }()
 }
 
+/// 首页时间筛选偏好：默认「全部」，记住用户上次选的「本月 / 本年 / 全部」。
+enum HomeRangePreference {
+    static let key = "home.range"
+    static let defaultRange: ProfitRange = .all
+    static let supported: [ProfitRange] = [.month, .year, .all]
+
+    static func normalize(_ range: ProfitRange) -> ProfitRange {
+        supported.contains(range) ? range : defaultRange
+    }
+
+    static func resolve(_ raw: String?) -> ProfitRange {
+        guard let raw, let value = ProfitRange(rawValue: raw) else { return defaultRange }
+        return normalize(value)
+    }
+
+    static func load(from store: UserDefaults = HomeChartStyle.store) -> ProfitRange {
+        resolve(store.string(forKey: key))
+    }
+
+    static func save(_ range: ProfitRange, to store: UserDefaults = HomeChartStyle.store) {
+        store.set(normalize(range).rawValue, forKey: key)
+    }
+}
+
 // MARK: - 收支热力图
 
 /// 逐日收支方格图。
@@ -1256,7 +1287,8 @@ private struct HomeRangeSegmentedControl: UIViewRepresentable {
 
     @Environment(\.colorScheme) private var colorScheme
 
-    private static let ranges: [ProfitRange] = [.month, .year, .all]
+    private static let ranges = HomeRangePreference.supported
+    private static let defaultIndex = ranges.firstIndex(of: HomeRangePreference.defaultRange) ?? 2
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -1267,7 +1299,7 @@ private struct HomeRangeSegmentedControl: UIViewRepresentable {
         control.targetHeight = 32
         control.apportionsSegmentWidthsByContent = true
         control.accessibilityIdentifier = "home.range"
-        control.selectedSegmentIndex = Self.ranges.firstIndex(of: selection) ?? 1
+        control.selectedSegmentIndex = Self.ranges.firstIndex(of: selection) ?? Self.defaultIndex
         control.addTarget(context.coordinator, action: #selector(Coordinator.valueChanged(_:)), for: .valueChanged)
         applyTypography(to: control)
         return control
@@ -1281,7 +1313,7 @@ private struct HomeRangeSegmentedControl: UIViewRepresentable {
             uiView.setTitle(title, forSegmentAt: index)
             changed = true
         }
-        let targetIndex = Self.ranges.firstIndex(of: selection) ?? 1
+        let targetIndex = Self.ranges.firstIndex(of: selection) ?? Self.defaultIndex
         if uiView.selectedSegmentIndex != targetIndex {
             uiView.selectedSegmentIndex = targetIndex
         }

@@ -243,4 +243,30 @@ final class ProfitStatsTests: XCTestCase {
         // 样本不到三天时不分档，都按最深的画
         XCTAssertEqual(HeatTone.level(5, among: [5]), 2)
     }
+
+    // MARK: - 首页时间筛选偏好
+
+    /// 首页默认「全部」，切换本月 / 本年 / 全部后应跨启动持久化，非法或旧值回落到「全部」。
+    func testHomeRangePreferenceDefaultsToAllAndPersists() throws {
+        let suite = "test.home.range.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        XCTAssertEqual(HomeRangePreference.load(from: defaults), .all)
+
+        HomeRangePreference.save(.month, to: defaults)
+        XCTAssertEqual(HomeRangePreference.load(from: defaults), .month)
+
+        HomeRangePreference.save(.year, to: defaults)
+        XCTAssertEqual(HomeRangePreference.load(from: defaults), .year)
+
+        HomeRangePreference.save(.all, to: defaults)
+        XCTAssertEqual(HomeRangePreference.load(from: defaults), .all)
+
+        // 不在首页三段选项里的旧值（如近半年）或损坏值统一回落为「全部」
+        HomeRangePreference.save(.half, to: defaults)
+        XCTAssertEqual(HomeRangePreference.load(from: defaults), .all)
+        defaults.set("invalid", forKey: HomeRangePreference.key)
+        XCTAssertEqual(HomeRangePreference.load(from: defaults), .all)
+    }
 }
