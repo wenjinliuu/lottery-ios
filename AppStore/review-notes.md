@@ -1,6 +1,6 @@
 # App 审核信息 · 备注（App Review Notes）
 
-用途：App Store Connect →「App 审核信息 → 备注」。上限 4000 字符（正文 3,828 字符，含 CRLF 3,861 字符）。
+用途：App Store Connect →「App 审核信息 → 备注」。上限 4000 字符（正文 3,729 字符，含 CRLF 3,761 字符）。
 
 **纯英文，不放中文摘要。** 审核队列以英文处理，中英各写一遍只会把 4000 字符预算浪费一半。
 
@@ -17,7 +17,6 @@ UPDATE SUMMARY (1.3.1, update to approved 1.2.0)
 - Unified Home & Statistics (hit-number ball jar, cumulative curve, daily grid, persistent period filter).
 - Upgraded offline paper-ticket OCR (CoreML + Apple Vision, multi-ticket framing, system/dantuo/positional layouts).
 - Added optional "开奖通知" (Draw Notifications, OFF by default) with local matching in a Notification Service Extension.
-- Removed the previous random-fill button so users only record numbers from their own paper slips.
 - Restored the China MIIT App ICP filing (沪ICP备2026015335号-2A) in Settings > About.
 
 TRANSPARENCY & COMPLETE FEATURE LIST (Guideline 5.6)
