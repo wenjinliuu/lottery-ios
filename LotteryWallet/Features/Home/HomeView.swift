@@ -238,11 +238,13 @@ struct HomeView: View {
 
     private func recomputeJar() {
         guard chartStyle == HomeChartStyle.jar.rawValue else { return }
+        #if DEBUG
         if DemoData.isEnabled, let value = ProcessInfo.processInfo.environment["JAR_PREVIEW_HITS"],
            let hits = Int(value), [309, 2000].contains(hits) {
             jar = JarBuilder.demoPreview(hits: hits)
             return
         }
+        #endif
         if jarEntries == nil {
             jarEntries = records.compactMap { record in
                 guard record.status.hasResult else { return nil }
@@ -711,10 +713,14 @@ enum HomeChartStyle: String {
     /// 选的样式记在哪。示例模式（截图、界面测试）每次启动都用一份清空了的，
     /// 不然一条测试切到别处，后面的测试和截图打开首页看到的视图会串。
     static let store: UserDefaults = {
+        #if DEBUG
         guard ProcessInfo.processInfo.arguments.contains("--demo-data"),
               let demo = UserDefaults(suiteName: "demo.home") else { return .standard }
         demo.removePersistentDomain(forName: "demo.home")
         return demo
+        #else
+        return .standard
+        #endif
     }()
 }
 

@@ -1,6 +1,7 @@
 // 由 Scripts/make-demo-data.py 生成，不要手改。
 // 开奖号码与奖金来自 lottery-data-repo（2026-06-01 至 2026-09-27 的双色球、大乐透、七乐彩、七星彩）。
 
+#if DEBUG
 enum DemoDataset {
     static let json = #"""
 {"draws":[{"game":"dlt","issue":"26060","date":"2026-06-01","numbers":{"back":[1,5],"front":[22,28,30,31,34]},"prizes":[{"name":"一等奖","amount":"2645502"},{"name":"追加一等奖","amount":"2116402"},{"name":"二等奖","amount":"319459"},{"name":"追加二等奖","amount":"255567"},{"name":"三等奖","amount":"6666"},{"name":"四等奖","amount":"380"},{"name":"五等奖","amount":"200"},{"name":"六等奖","amount":"18"},{"name":"七等奖","amount":"7"},{"name":"三等奖派奖","amount":"3333"},{"name":"四等奖派奖","amount":"190"},{"name":"五等奖派奖","amount":"100"},{"name":"六等奖派奖","amount":"9"},{"name":"七等奖派奖","amount":"7"}]},
@@ -412,3 +413,4 @@ enum DemoDataset {
 {"game":"qxc","issue":"26112","lines":[{"nums6":[3,4,9,9,4,6],"tail":[6]}]}]}
 """#
 }
+#endif

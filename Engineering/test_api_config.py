@@ -52,3 +52,67 @@ class APIConfigTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertIn('static let value: String? = "' + key + '"', target.read_text())
         self.assertNotIn(key, result.stdout + result.stderr)
+
+
+class ReleaseHygieneTests(unittest.TestCase):
+    """确保 Release 编译产物不含任何调试开关、示例假数据、启动参数分支或描述文件读取。"""
+
+    @staticmethod
+    def _release_lines(source: str) -> list[tuple[int, str]]:
+        """剥离 #if DEBUG（含 && ...）分支，只保留 Release 构建真正编译的代码行。"""
+        stack: list[tuple[bool, bool]] = []  # (is_debug_if, active_in_release)
+        kept: list[tuple[int, str]] = []
+        for lineno, raw in enumerate(source.splitlines(), 1):
+            stripped = raw.strip()
+            if stripped.startswith("#if "):
+                cond = stripped[4:].strip()
+                is_debug = "DEBUG" in cond
+                parent_active = all(active for _, active in stack)
+                stack.append((is_debug, parent_active and not is_debug))
+                continue
+            if stripped.startswith("#else"):
+                is_debug, _ = stack.pop()
+                parent_active = all(active for _, active in stack)
+                stack.append((is_debug, parent_active and is_debug))
+                continue
+            if stripped.startswith("#endif"):
+                stack.pop()
+                continue
+            if all(active for _, active in stack):
+                # 去掉整行注释，避免文档注释里的说明触发误报
+                if stripped.startswith("//"):
+                    continue
+                kept.append((lineno, raw))
+        return kept
+
+    def test_release_sources_contain_no_debug_demo_or_profile_hooks(self):
+        root = Path(__file__).resolve().parents[1]
+        forbidden = [
+            "ProcessInfo",
+            "embedded.mobileprovision",
+            "mobileprovision",
+            "DemoDataset",
+            "--demo-data",
+            "--store-",
+            "DEMO_SCAN_",
+            "JAR_PREVIEW_HITS",
+            "debugVision",
+            "识别调试图",
+            "ScanDebugOverlay",
+            "随机填充",
+            "fillRandomSelection",
+            "randomDigits",
+            "StoreKit",
+            "WKWebView",
+            "SFSafariViewController",
+        ]
+        hits: list[str] = []
+        for folder in ("LotteryWallet", "DrawNotificationService"):
+            for swift_file in sorted((root / folder).rglob("*.swift")):
+                rel = swift_file.relative_to(root)
+                for lineno, line in self._release_lines(swift_file.read_text(encoding="utf-8")):
+                    code_part = line.split("//", 1)[0]
+                    for token in forbidden:
+                        if token in code_part:
+                            hits.append(f"{rel}:{lineno}: contains '{token}'")
+        self.assertEqual(hits, [], "Release build leaked forbidden tokens:\n" + "\n".join(hits))

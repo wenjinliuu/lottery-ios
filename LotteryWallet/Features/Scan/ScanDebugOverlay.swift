@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 
+#if DEBUG
 /// 把「机器看到了什么」画到票面上。
 ///
 /// 这张图是这次重构留给以后的**排查工具**：用户截个图发过来，
@@ -122,3 +123,4 @@ enum ScanDebugOverlay {
         }
     }
 }
+#endif

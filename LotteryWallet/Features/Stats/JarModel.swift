@@ -148,6 +148,7 @@ enum JarBuilder {
         return Jar(counts: counts, breakdown: breakdown)
     }
 
+    #if DEBUG
     /// 预览与测试用的示例大罐数据，同时提供精准的彩种与分区明细。
     static func demoPreview(hits: Int) -> Jar {
         let ssqRed = hits * 55 / 100
@@ -179,6 +180,7 @@ enum JarBuilder {
 
         return Jar(counts: counts, breakdown: breakdown)
     }
+    #endif
 
     static let minimumDiameter = 7.5
 

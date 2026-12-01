@@ -22,9 +22,7 @@ struct ICloudBackupService: Sendable {
     enum Failure: LocalizedError {
         /// 设备没登录 iCloud 账户。
         case notSignedIn
-        /// 登录了，但这个包**根本没带 iCloud 权限** —— 构建/签名的问题，用户改不了。
-        case entitlementMissing
-        /// 权限有、账户也登了，但拿不到容器。基本都是 iCloud 云盘被关掉了。
+        /// 账户已登录，但拿不到容器。基本都是 iCloud 云盘被关掉了。
         case driveUnavailable
         case noBackupYet
 
@@ -32,8 +30,6 @@ struct ICloudBackupService: Sendable {
             switch self {
             case .notSignedIn:
                 "这台设备还没登录 iCloud 账户。请到系统「设置」最上方登录 Apple 账户后再试。"
-            case .entitlementMissing:
-                "这个版本的安装包没有带上 iCloud 权限，属于打包问题，重试也不会好。请把这句话反馈给开发者。"
             case .driveUnavailable:
                 "拿不到 iCloud 存储空间。请检查系统「设置 → Apple 账户 → iCloud → iCloud 云盘」是否打开，"
                 + "并在下面的 App 列表里确认「对个号」是开着的。"
@@ -41,92 +37,6 @@ struct ICloudBackupService: Sendable {
                 "iCloud 上还没有备份。先做一次备份再恢复。"
             }
         }
-    }
-
-    // MARK: - 诊断
-
-    /// 这个包里到底有没有 iCloud 权限。
-    ///
-    /// **加这一条是因为上一版查不出问题在哪。** 「容器拿不到」至少有三种原因：
-    /// 没登录账户、iCloud 云盘关着、包本身没带 entitlement。前两种用户能自己解决，
-    /// 第三种用户怎么试都没用 —— 而上一版把它们混成了一句「正在准备，请稍等」，
-    /// 于是用户只能一直重试。
-    ///
-    /// CI 是「归档不签名、导出时再签」，entitlement 有没有进到最终产物里，
-    /// 光看构建日志看不出来，只能在真机上问运行时。
-    ///
-    /// 读的是包里的 `embedded.mobileprovision`（开发、TestFlight、App Store
-    /// 三种分发都带着它）。**不能用 `SecTaskCopyValueForEntitlement`** ——
-    /// 那是 macOS 专有的，iOS SDK 里根本没有这个符号。
-    static func declaredContainers() -> [String] {
-        guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
-              let data = try? Data(contentsOf: url) else { return [] }
-
-        // 描述文件是 CMS 签名包着一份 plist，把中间那段 plist 抠出来解析。
-        guard let plist = extractPlist(from: data),
-              let entitlements = plist["Entitlements"] as? [String: Any] else { return [] }
-        let key = "com.apple.developer.ubiquity-container-identifiers"
-        if let list = entitlements[key] as? [String] { return list }
-        if let single = entitlements[key] as? String { return [single] }
-        return []
-    }
-
-    private static func extractPlist(from data: Data) -> [String: Any]? {
-        guard let start = data.range(of: Data("<?xml".utf8)),
-              let end = data.range(of: Data("</plist>".utf8), options: .backwards) else { return nil }
-        let slice = data[start.lowerBound..<end.upperBound]
-        return try? PropertyListSerialization.propertyList(
-            from: slice, options: [], format: nil) as? [String: Any]
-    }
-
-    /// 系统按**二进制里真正带着的** entitlement 给出的默认容器。
-    ///
-    /// 传 nil 问的是 entitlement 里排第一的那个容器，所以这一问能分开两件
-    /// 描述文件看不出来的事：
-    ///
-    /// - 默认容器拿得到、指定 ID 拿不到 → 容器标识符写错了，路径里就写着对的那个；
-    /// - 默认容器也拿不到 → 要么最终二进制压根没带 entitlement（描述文件里有
-    ///   不代表签进去了 —— CI 是归档不签名、导出再签），要么 iCloud 云盘关着。
-    ///
-    /// 描述文件只能证明「Apple 那边允许」，证明不了「这个包签进去了」，
-    /// 上一版的诊断就卡在这个盲区上。
-    static func defaultContainerURL() -> URL? {
-        FileManager.default.url(forUbiquityContainerIdentifier: nil)
-    }
-
-    /// 给「管理备份」页显示的人话诊断。
-    ///
-    /// 模拟器和某些构建里没有 `embedded.mobileprovision`，那时候「权限」这一行
-    /// 只能说「读不到描述文件」，不代表真的缺 —— 别把它当成故障。
-    static func diagnosticSummary() -> String {
-        let hasProfile = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision") != nil
-        let containers = declaredContainers()
-        let entitlement: String
-        if !containers.isEmpty {
-            entitlement = containers.contains(containerID) ? "有（\(containerID)）" : "有，但容器对不上：\(containers.joined(separator: ", "))"
-        } else {
-            entitlement = hasProfile ? "缺失" : "读不到描述文件（模拟器上正常）"
-        }
-        let account = isSignedIn() ? "已登录" : "未登录"
-        let container = FileManager.default.url(forUbiquityContainerIdentifier: containerID) != nil
-            ? "可用" : "拿不到"
-        // 目录名就是系统认的容器标识符（`iCloud.a.b.c` 会写成 `iCloud~a~b~c`），
-        // 和我们写死的那个一比就知道是不是写错了。
-        let fallback: String
-        if let url = defaultContainerURL() {
-            fallback = "可用（\(url.lastPathComponent)）"
-        } else {
-            fallback = "拿不到"
-        }
-        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
-        return """
-        权限：\(entitlement)
-        账户：\(account)
-        容器：\(container)
-        默认容器：\(fallback)
-        版本：\(version) (\(build))
-        """
     }
 
     // MARK: - 可用性
@@ -158,15 +68,11 @@ struct ICloudBackupService: Sendable {
         return nil
     }
 
-    /// iCloud 现在能不能用。
+    /// iCloud 现在能不能用。返回 nil 表示可用。
     ///
-    /// 返回 nil 表示可用。三种失败**分得清清楚楚**，因为它们的解决办法完全不同：
-    /// 包没带权限是开发者的问题，没登录和云盘关着是用户能自己解决的。
+    /// 仅使用系统标准 FileManager API 检测登录态与容器可用性，不读取包内描述文件；
+    /// 打包阶段的 iCloud 权限由 CI 的 `inspect_icloud` 自动核验。
     static func availability() -> Failure? {
-        // 只有「确实读到了描述文件、但里面没有这个容器」才敢断定是打包问题。
-        // 读不到描述文件（模拟器）时不下结论，继续往下走真实调用。
-        let hasProfile = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision") != nil
-        if hasProfile, !declaredContainers().contains(containerID) { return .entitlementMissing }
         guard isSignedIn() else { return .notSignedIn }
         return containerURL() == nil ? .driveUnavailable : nil
     }

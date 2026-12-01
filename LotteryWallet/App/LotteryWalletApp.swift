@@ -27,6 +27,7 @@ struct LotteryWalletApp: App {
     /// `--demo-data` 启动时换成装着示例票据的内存库，见 `DemoData`。
     init() {
         let health = StoreHealth()
+        #if DEBUG
         if DemoData.isEnabled {
             // 偏好的默认值要在 AppSettings 读取之前注册好
             DemoData.registerDefaults()
@@ -37,6 +38,10 @@ struct LotteryWalletApp: App {
         // 开奖通知在后台把 App 叫起来时没有任何视图，数据库只能从这里拿。
         // 示例模式的内存库不交出去：那里面是假票据。
         if !DemoData.isEnabled && health.isHealthy { DrawPushCenter.shared.connectWallet(container) }
+        #else
+        container = ModelStore.makeContainer(health: health)
+        if health.isHealthy { DrawPushCenter.shared.connectWallet(container) }
+        #endif
         _storeHealth = State(initialValue: health)
         _settings = State(initialValue: AppSettings())
     }
@@ -197,17 +202,12 @@ final class AppSettings {
         didSet { defaults.set(responsibleAcknowledged, forKey: Keys.responsible) }
     }
 
-    /// 识别调试图。**默认关闭。**
-    ///
-    /// 打开之后复核页会把「机器看到了什么」画在票面上：检测到的基准（虚线 /
-    /// 文本行）、配准后的号码区、每一个格子。出问题时用户截个图发过来，
-    /// 就能分清是基准没找对、格子划歪了、还是那一格单纯没认出来 ——
-    /// 这三种毛病的修法完全不同，靠一句「又认错了」永远分不清。
-    ///
-    /// 常驻，不做成 DEBUG 编译开关：要排查的正是装了正式版的那台手机。
+    #if DEBUG
+    /// 识别调试图。**仅 Debug 构建编译，Release 正式版不包含调试开关。**
     var debugVision: Bool {
         didSet { defaults.set(debugVision, forKey: Keys.debugVision) }
     }
+    #endif
 
     /// 「结果已读」这个状态是后加的，老库里全是 nil。
     /// 首次启动时回填一次，之后不再重复扫全表。
@@ -223,7 +223,9 @@ final class AppSettings {
         static let lastBackup = "lottery.lastBackupAt"
         static let responsible = "lottery.responsibleAck"
         static let seenBackfilled = "lottery.resultSeenBackfilled.v1"
+        #if DEBUG
         static let debugVision = "lottery.debugVision"
+        #endif
         static let iCloudBackup = "lottery.iCloudBackup"
     }
 
@@ -234,7 +236,9 @@ final class AppSettings {
         lastBackupAt = stamp > 0 ? Date(timeIntervalSince1970: stamp) : nil
         responsibleAcknowledged = defaults.bool(forKey: Keys.responsible)
         seenBackfilled = defaults.bool(forKey: Keys.seenBackfilled)
+        #if DEBUG
         debugVision = defaults.bool(forKey: Keys.debugVision)
+        #endif
         iCloudBackupEnabled = defaults.bool(forKey: Keys.iCloudBackup)
     }
 

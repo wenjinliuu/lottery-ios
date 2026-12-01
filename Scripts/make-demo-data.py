@@ -213,11 +213,13 @@ def main():
     OUT.write_text(
         "// 由 Scripts/make-demo-data.py 生成，不要手改。\n"
         "// 开奖号码与奖金来自 lottery-data-repo（2026-06-01 至 2026-09-27 的双色球、大乐透、七乐彩、七星彩）。\n\n"
+        "#if DEBUG\n"
         "enum DemoDataset {\n"
         "    static let json = #\"\"\"\n"
         f"{payload}\n"
         "\"\"\"#\n"
-        "}\n",
+        "}\n"
+        "#endif\n",
         encoding="utf-8",
     )
     print(f"写入 {OUT.relative_to(ROOT)}")

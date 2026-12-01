@@ -3,6 +3,7 @@ import SwiftData
 import UIKit
 import CoreImage
 
+#if DEBUG
 /// `--demo-data` 启动时用的示例票据：截图、UI 测试和 Live Preview 都靠它。
 ///
 /// 数据在 `DemoDataset`（由 `Scripts/make-demo-data.py` 生成）：2026-06-01 至 09-27
@@ -183,3 +184,11 @@ enum DemoData {
         return NumberSet(values)
     }
 }
+#else
+/// Release 构建不包含任何示例模式、假数据或启动参数开关。
+@MainActor
+enum DemoData {
+    @inline(__always) static let isEnabled = false
+    @inline(__always) static func masked(_ image: UIImage) -> UIImage { image }
+}
+#endif

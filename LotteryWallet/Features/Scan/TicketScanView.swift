@@ -39,11 +39,13 @@ struct TicketScanView: View {
 
     @State private var globalWarnings: [String] = []
     @State private var errorText: String?
-    /// 识别调试图。设置里那个开关打开时才算，平时是 nil。
+    #if DEBUG
+    /// 识别调试图。仅 Debug 构建编译，Release 正式版不包含调试视图。
     @State private var debugOverlay: UIImage?
     /// 配准后的号码区正片 —— 「正没正」一眼看出的就是它。
     @State private var debugZone: UIImage?
     @State private var debugNotes: [String] = []
+    #endif
     /// 正在改期号 / 改号码的那张票。
     @State private var issuePickerTarget: IssuePickerTarget?
     /// 用户要求改的票面类型，等确认后转手动录入。
@@ -173,9 +175,11 @@ struct TicketScanView: View {
             detent = value == .intro ? .medium : .large
         }
         // 示例模式：UI 测试给了一张票据照片，直接进裁切，省掉系统相册那一步。
+        // 仅在 Debug 构建中编译；Release 包不包含任何示例入口或环境变量分支。
         .task {
+            #if DEBUG
             guard stage == .intro, let image = DemoData.scanImage else { return }
-            #if DEBUG && targetEnvironment(simulator)
+            #if targetEnvironment(simulator)
             // Store photography uses three masked copies of the approved sample placed at varied sizes & angles.
             // Their captions illustrate multi-lottery detection; OCR runs on separate fixtures.
             if ProcessInfo.processInfo.arguments.contains("--store-display-pair") {
@@ -219,6 +223,7 @@ struct TicketScanView: View {
                 preview = image
                 stage = .crop
             }
+            #endif
         }
         .fullScreenCover(isPresented: $isCameraPresented) {
             CameraPicker { image in
@@ -568,6 +573,7 @@ struct TicketScanView: View {
     /// 哪一步歪了正好顺着这个顺序找。
     @ViewBuilder
     private var debugCard: some View {
+        #if DEBUG
         if settings.debugVision, debugOverlay != nil || !debugNotes.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 Label("识别调试图", systemImage: "ruler")
@@ -624,14 +630,19 @@ struct TicketScanView: View {
             }
             .contentCard(cornerRadius: 18, padding: 14)
         }
+        #else
+        EmptyView()
+        #endif
     }
 
+    #if DEBUG
     private func legend(_ color: Color, _ text: String) -> some View {
         HStack(spacing: 4) {
             RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 14, height: 3)
             Text(text)
         }
     }
+    #endif
 
     /// 转到手动录入时带过去的东西：矫正后的票面照片 + 认出来的彩种。
     ///
@@ -1403,8 +1414,10 @@ struct TicketScanView: View {
         var warnings: [String] = []
         var texts: [String] = []
         var missed: [Int] = []
+        #if DEBUG
         var last: (registration: TicketRegistration.Result, image: UIImage)?
         var notes: [String] = []
+        #endif
         for (index, mark) in marks.enumerated() {
             let page: TicketVisionScanner.ScannedPage
             let corrected: UIImage
@@ -1430,8 +1443,10 @@ struct TicketScanView: View {
             found += page.result.tickets
             images.merge(page.images) { current, _ in current }
             warnings += page.result.warnings
+            #if DEBUG
             last = (page.registration, corrected)
             notes += page.registration.debug.notes.map { marks.count > 1 ? "第 \(index + 1) 张：\($0)" : $0 }
+            #endif
         }
         guard !found.isEmpty else {
             // 框都在，却一张都没认出来：回到预识别页让用户调框。
@@ -1449,10 +1464,12 @@ struct TicketScanView: View {
         tickets = found
         ticketImages = images
         globalWarnings = warnings
+        #if DEBUG
         // 多张票时调试图只画最后一张；要看某一张的格子，回预识别页只留那一个框再认。
         if let last { applyDebug(last.registration, on: last.image) }
         // 说明文字每张票的都留着：哪一张的模型读行没到位，要看得出来。
         if settings.debugVision { debugNotes = notes }
+        #endif
         if marks.count > 1 { croppedPreview = nil }
         stage = .review
     }
@@ -1486,7 +1503,9 @@ struct TicketScanView: View {
             tickets = page.result.tickets
             ticketImages = page.images
             globalWarnings = page.result.warnings
+            #if DEBUG
             applyDebug(page.registration, on: corrected)
+            #endif
             stage = .review
         } catch {
             errorText = error.localizedDescription
@@ -1494,6 +1513,7 @@ struct TicketScanView: View {
         }
     }
 
+    #if DEBUG
     /// 把配准的结果画出来。开关没开就一点活都不干 ——
     /// 画一张 1400px 的标注图不贵，但没人看的东西不该占用户的电。
     private func applyDebug(_ registration: TicketRegistration.Result, on image: UIImage) {
@@ -1507,6 +1527,7 @@ struct TicketScanView: View {
         debugZone = registration.rectified
         debugNotes = registration.debug.notes
     }
+    #endif
 
     private func reset() {
         stage = .intro
@@ -1522,9 +1543,11 @@ struct TicketScanView: View {
         globalWarnings = []
         rawText = ""
         errorText = nil
+        #if DEBUG
         debugOverlay = nil
         debugZone = nil
         debugNotes = []
+        #endif
     }
 
     /// 导入。
