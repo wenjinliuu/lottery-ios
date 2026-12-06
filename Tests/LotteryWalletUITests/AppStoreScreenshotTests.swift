@@ -28,15 +28,28 @@ final class AppStoreScreenshotTests: XCTestCase {
         app.launchArguments.append("--store-dlt")
         app.launch()
         XCTAssertTrue(app.staticTexts["累计收支"].waitForExistence(timeout: 15), "首页没有加载出来")
+        let range = app.segmentedControls["home.range"]
+        if range.waitForExistence(timeout: 5), !range.buttons["全部"].isSelected {
+            range.buttons["全部"].tap()
+        }
         // Screen readiness is established above; live network draw text is optional for demo screenshots.
         settle()
         capture("01-home")
 
-        open(tab: "票夹")
-        capture("02-wallet")
-
         open(tab: "设置")
         capture("05-settings")
+    }
+
+    /// 商店票夹宣传图：顶部 12-02 大乐透复式「新结果」，其下 12-01 双色球两注各中 5 元「已看过」，底部排列3自然截断。
+    func testCaptureStoreWalletScreenshot() {
+        app.launchArguments.append("--store-wallet")
+        app.launch()
+        XCTAssertTrue(app.staticTexts["累计收支"].waitForExistence(timeout: 15), "首页没有加载出来")
+        open(tab: "票夹")
+        XCTAssertTrue(app.staticTexts["第 26138 期 · 12-02 开奖"].waitForExistence(timeout: 10), "票夹顶部缺少 12-02 大乐透新结果")
+        XCTAssertTrue(app.staticTexts["第 2026138 期 · 12-01 开奖"].waitForExistence(timeout: 10), "票夹缺少 12-01 双色球已看过记录")
+        settle()
+        capture("02-wallet")
     }
 
     /// 扫描复核：示例模式下把票据照片直接交给扫描页，走一遍真实的裁切和识别，

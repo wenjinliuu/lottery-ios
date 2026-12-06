@@ -85,4 +85,47 @@ final class DemoDataTests: XCTestCase {
         let count = try container.mainContext.fetchCount(FetchDescriptor<TicketRecord>())
         XCTAssertEqual(count, records.count)
     }
+
+    /// 商店票夹截图模式：12-02 大乐透 26138 复式为唯一「新结果」，12-01 双色球两注各中 5 元居「已看过」首位，11-30 排列3 紧随其后。
+    func testStoreWalletShowcaseOrderAndPrizes() {
+        let draws = DemoData.storeWalletDraws()
+        XCTAssertEqual(Set(draws.map(\.gameKey)), [.dlt, .ssq, .pl3])
+
+        let cards = TicketCard.orderForWallet(TicketCard.snapshot(DemoData.storeWalletRecords()))
+        XCTAssertGreaterThanOrEqual(cards.count, 3)
+        XCTAssertEqual(cards.filter { $0.zone == .fresh }.count, 1)
+
+        let top = cards[0]
+        XCTAssertEqual(top.game, .dlt)
+        XCTAssertEqual(top.expect, "26138")
+        XCTAssertEqual(top.openDate, "2026-12-02")
+        XCTAssertEqual(top.zone, .fresh)
+        XCTAssertEqual(top.playLabel, "复式票")
+        XCTAssertEqual(top.count, 18)
+        XCTAssertEqual(top.cost, 36)
+        XCTAssertEqual(top.wonCount, 8)
+        XCTAssertEqual(top.prize, 56)
+        XCTAssertEqual(top.netProfit, 20)
+        XCTAssertEqual(top.whole.count, 2)
+
+        let second = cards[1]
+        XCTAssertEqual(second.game, .ssq)
+        XCTAssertEqual(second.expect, "2026138")
+        XCTAssertEqual(second.openDate, "2026-12-01")
+        XCTAssertEqual(second.zone, .history)
+        XCTAssertEqual(second.count, 2)
+        XCTAssertEqual(second.cost, 4)
+        XCTAssertEqual(second.wonCount, 2)
+        XCTAssertEqual(second.prize, 10)
+        XCTAssertEqual(second.netProfit, 6)
+        XCTAssertEqual(second.lines.map(\.prizeAmount), [5, 5])
+        XCTAssertNotEqual(second.lines[0].matched[.red], second.lines[1].matched[.red])
+
+        let third = cards[2]
+        XCTAssertEqual(third.game, .pl3)
+        XCTAssertEqual(third.expect, "26320")
+        XCTAssertEqual(third.openDate, "2026-11-30")
+        XCTAssertEqual(third.zone, .history)
+        XCTAssertEqual(third.status, .lost)
+    }
 }

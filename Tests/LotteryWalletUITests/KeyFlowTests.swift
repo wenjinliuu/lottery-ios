@@ -200,6 +200,12 @@ final class KeyFlowTests: XCTestCase {
             app.terminate()
             app.launchEnvironment["JAR_PREVIEW_HITS"] = String(hits)
             app.launch()
+            let range = app.segmentedControls["home.range"]
+            XCTAssertTrue(range.waitForExistence(timeout: 10), "首页缺少时间范围筛选")
+            if !range.buttons["全部"].isSelected {
+                range.buttons["全部"].tap()
+            }
+            XCTAssertTrue(range.buttons["全部"].isSelected, "球罐宣传图顶部筛选应为「全部」")
             let total = app.buttons["home.jar.total"]
             XCTAssertTrue(total.waitForExistence(timeout: 10))
             let shake = app.buttons["home.jar.shake"]

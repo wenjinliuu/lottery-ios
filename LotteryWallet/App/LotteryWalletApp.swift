@@ -7,7 +7,7 @@ import Observation
 @main
 struct LotteryWalletApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @State private var drawStore = DrawStore()
+    @State private var drawStore: DrawStore
     @State private var settings: AppSettings
     /// 数据库的健康状态。建库和它一起产生，见 `ModelStore`。
     @State private var storeHealth: StoreHealth
@@ -27,11 +27,15 @@ struct LotteryWalletApp: App {
     /// `--demo-data` 启动时换成装着示例票据的内存库，见 `DemoData`。
     init() {
         let health = StoreHealth()
+        let draws = DrawStore()
         #if DEBUG
         if DemoData.isEnabled {
             // 偏好的默认值要在 AppSettings 读取之前注册好
             DemoData.registerDefaults()
             container = DemoData.makeContainer()
+            if DemoData.isStoreWalletEnabled {
+                draws.merge(DemoData.storeWalletDraws())
+            }
         } else {
             container = ModelStore.makeContainer(health: health)
         }
@@ -42,6 +46,7 @@ struct LotteryWalletApp: App {
         container = ModelStore.makeContainer(health: health)
         if health.isHealthy { DrawPushCenter.shared.connectWallet(container) }
         #endif
+        _drawStore = State(initialValue: draws)
         _storeHealth = State(initialValue: health)
         _settings = State(initialValue: AppSettings())
     }
