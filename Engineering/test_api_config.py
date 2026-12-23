@@ -105,6 +105,10 @@ class ReleaseHygieneTests(unittest.TestCase):
             "StoreKit",
             "WKWebView",
             "SFSafariViewController",
+            "beian.miit.gov.cn",
+            "沪ICP备",
+            "icpFiling",
+            "icpLookupURL",
         ]
         hits: list[str] = []
         for folder in ("LotteryWallet", "DrawNotificationService"):
