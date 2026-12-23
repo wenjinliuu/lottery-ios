@@ -87,4 +87,4 @@ Thank you for your review.
 | 不再提供奖级对照表 | `grep -rn 'PrizeTable' LotteryWallet/` 为空 |
 | 不点名发行机构、不说「官方」「兑奖」「购彩」 | `grep -rn '福彩\|体彩\|官方\|兑奖\|购彩' LotteryWallet/ --include=*.swift` 在用户可见字符串里为空；「福彩3D」显示为「3D」 |
 | 测试票导入后当场出结果 | 附件「审核测试用票」是大乐透 26082 期（2026-07-22 已开奖，开奖号 16 26 27 28 34 + 02 06）：三注分别中 1+0、1+0、0+0，**未中奖**；追加 2 倍、合计 18 元 |
-| 附件 | 提交时附上 `Tests/LotteryWalletUITests/Fixtures/review-ticket.jpg`（以及完整演示录屏） |
+| 附件 | 提交时直接上传单个完整真机演示录屏（与 1.2.0 (73) 过审方式一致） |
