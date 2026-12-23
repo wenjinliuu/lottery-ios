@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   preview:
-    uses: wenjinliuu/ios-ci-workflows/.github/workflows/live-preview.yml@fc4ec9eb16621b1001d0a3a12c58370d79f64f33
+    uses: wenjinliuu/ios-ci-workflows/.github/workflows/live-preview.yml@d179616b562033595b0b3f2b00ccc93524fdfb42
     with:
       preview_minutes: ${{ inputs.preview_minutes }}
     secrets:

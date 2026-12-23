@@ -1,0 +1,31 @@
+{
+  "configurations": [
+    {
+      "id": "3B2A0E6C-5D4F-4A81-9C3D-9E7F5A4B3C20",
+      "name": "Default",
+      "options": {}
+    }
+  ],
+  "defaultOptions": {
+    "systemAttachmentLifetime": "deleteOnSuccess",
+    "userAttachmentLifetime": "deleteOnSuccess",
+    "targetForVariableExpansion": {
+      "containerPath": "container:LotteryWallet.xcodeproj",
+      "identifier": "000000000000000000000000",
+      "name": "LotteryWallet"
+    }
+  },
+  "testTargets": [
+    {
+      "selectedTests": [
+        "AppStoreScreenshotTests"
+      ],
+      "target": {
+        "containerPath": "container:LotteryWallet.xcodeproj",
+        "identifier": "000000000000000000000000",
+        "name": "LotteryWalletUITests"
+      }
+    }
+  ],
+  "version": 1
+}

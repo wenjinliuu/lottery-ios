@@ -156,9 +156,11 @@ schemes:
         LotteryWalletTests: [test]
         LotteryWalletUITests: [test]
     test:
-      targets:
-        - LotteryWalletTests
-        - LotteryWalletUITests
+      testPlans:
+        - path: Fast.xctestplan
+          defaultPlan: true
+        - path: Full.xctestplan
+        - path: StoreScreenshots.xctestplan
       gatherCoverageData: false
     run:
       config: Debug

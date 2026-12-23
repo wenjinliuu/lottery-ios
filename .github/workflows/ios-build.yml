@@ -3,11 +3,22 @@ name: Build & Test
 on:
   push:
     branches: [main]
+    paths-ignore: ['**/*.md', 'docs/**']
   pull_request:
+    paths-ignore: ['**/*.md', 'docs/**']
   workflow_dispatch:
     inputs:
+      suite:
+        description: 跑哪些测试（fast 单测+合规 / ui 关键流程+无障碍 / full 全部 / screenshots 商店宣传图）
+        type: choice
+        options: [fast, ui, full, screenshots]
+        default: fast
       record_snapshots:
-        description: 重新录制快照参考图（有意改了界面时勾选）
+        description: 重新录制快照或商店宣传图参考图（有意改了界面时勾选）
+        type: boolean
+        default: false
+      capture_ui_tree:
+        description: 抓取模拟器无障碍 UI 树（写新 UI 测试前按需勾选）
         type: boolean
         default: false
 
@@ -20,6 +31,8 @@ concurrency:
 
 jobs:
   test:
-    uses: wenjinliuu/ios-ci-workflows/.github/workflows/build-test.yml@fc4ec9eb16621b1001d0a3a12c58370d79f64f33
+    uses: wenjinliuu/ios-ci-workflows/.github/workflows/build-test.yml@d179616b562033595b0b3f2b00ccc93524fdfb42
     with:
+      suite: ${{ inputs.suite || '' }}
       record_snapshots: ${{ inputs.record_snapshots || false }}
+      capture_ui_tree: ${{ inputs.capture_ui_tree || false }}

@@ -5,7 +5,7 @@ scheme: LotteryWallet
 bundle_id: com.wenjinliu.lotterywallet
 display_name: 对个号
 sync_command: bash Scripts/sync-app-icon.sh
-generate_command: python3 -m unittest discover -s Engineering -p test_api_config.py && python3 Scripts/write-api-config.py && xcodegen generate
+generate_command: python3 -m unittest discover -s Engineering -p test_api_config.py && python3 Scripts/write-api-config.py && xcodegen generate && python3 Scripts/sync-test-plans.py
 icon_path: LotteryWallet/Resources/AppIcon.icon
 
 # 用 6.9 英寸的 Pro Max：UI 测试截出来的图是 1320×2868，正好是 App Store 要求的尺寸。
@@ -15,6 +15,11 @@ toolchain:
   ios: '27.2'
 
 build_test:
+  fast_test_plan: Fast
+  full_test_plan: Full
+  screenshots_test_plan: StoreScreenshots
+  ui_test_target: LotteryWalletUITests
+  push_default_branch_suite: fast
   accessibility_audit: warn
   commit_recorded_snapshots: true
 

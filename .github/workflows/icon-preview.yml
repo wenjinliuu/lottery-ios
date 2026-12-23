@@ -26,7 +26,7 @@ concurrency:
 
 jobs:
   icon:
-    uses: wenjinliuu/ios-ci-workflows/.github/workflows/app-icon.yml@fc4ec9eb16621b1001d0a3a12c58370d79f64f33
+    uses: wenjinliuu/ios-ci-workflows/.github/workflows/app-icon.yml@d179616b562033595b0b3f2b00ccc93524fdfb42
 
   store-icon:
     if: github.event_name == 'workflow_dispatch' && inputs.update_store_icon
