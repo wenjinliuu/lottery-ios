@@ -6,10 +6,11 @@
 
 **措辞原则（沿用 1.2.0 (73) 过审模板）：**
 - 开门见山说明这是「记录用户线下已购纸质彩票的个人工具」，不避讳 lottery ticket，不点名发行机构，不在标题里堆砌条款编号或防御性辩论。
-- 功能清单、本次变更、外链列表与当前 1.3.1 (129) Release 包保持 100% 事实一致（无备案号、无 `识别调试图`、无示例代码）。
+- 功能清单、本次变更、外链列表与当前 1.3.1 (129) Release 包保持 100% 事实一致（无 `识别调试图`、无示例代码、无备案号，也不主动提及已移除的备案号关键词）。
+- 附件直接传单个完整真机演示录屏（与 1.2.0 (73) 过审方式一致），`HOW TO TEST` 与之对齐。
 
 **提交前必须同步核对两处：**
-1. **App Store 商店描述与更新说明**：必须与 [AppStore/description.md](description.md) 保持一致，开门见山写明纸质彩票记录用途，1:1 覆盖全部功能，并删掉所有关于备案号的描述。
+1. **App Store 商店描述与更新说明**：必须与 [AppStore/description.md](description.md) 保持一致，开门见山写明纸质彩票记录用途，1:1 覆盖全部功能，不含备案号描述。
 2. **App 隐私标签**：与 [docs/index.html](../docs/index.html) 保持一致——仅在用户主动开启「开奖通知」时收集「设备 ID（APNs 推送令牌）」，用途仅限「App 功能」，「不与用户身份关联」、「不用于追踪」。
 
 每次提交前照文末的对照表复核一遍，避免备注和实现漂移。
@@ -34,8 +35,7 @@ CHANGES SINCE 1.2.0 (AND IN BUILD 129)
 - Unified Home & Statistics (ball jar, curve, daily grid, persistent filter).
 - Upgraded offline OCR (CoreML + Vision, multi-ticket framing, system/dantuo/positional layouts).
 - Added optional Draw Notifications with local matching in DrawNotificationService via App Group.
-- Strictly #if DEBUG-only: UI-test demo data, launch flags, fixed clock, and scan debug toggle are absent from Release; removed embedded.mobileprovision checks.
-- Removed China MIIT ICP filing and beian.miit.gov.cn link from About (not distributed in Mainland China).
+- Strictly #if DEBUG-only: demo data, launch flags, fixed clock, and scan debug toggle are absent from Release; removed embedded.mobileprovision checks.
 
 NO HIDDEN OR REMOTE FUNCTIONALITY
 Everything above is visible on first launch and identical across users, regions, and dates. No remote config, feature flags, server switches, time unlocks, or review-only modes exist. Bundled CoreML models run 100% offline strictly for ticket framing and digit OCR—never predictions.
@@ -44,17 +44,18 @@ WHAT IT DOES NOT DO
 - No selling, ordering, brokering, purchase links, or sale status.
 - No payments, balances, prize claims, or IAP (no StoreKit).
 - No random number generator, predictions, odds, trends, or recommendations.
-- No WebView (WKWebView/SFSafariViewController), third-party SDK, analytics, ads, or tracking. Safari links are only our static Privacy Policy & Support pages (About, plus Scan's unsupported-layout help link).
+- No WebView (WKWebView/SFSafariViewController), third-party SDK, analytics, ads, or tracking. Safari links are strictly our static Privacy Policy & Support pages (About, plus Scan's unsupported-layout link).
 
 HOW TO TEST (no account or physical ticket needed)
-A. Scan: save attached sample ("审核测试用票") to Photos. Tap camera > "从相册选择", pick it, adjust corners if needed, tap "识别这张" (issue 26082, 3 lines, add-on x2, 18 yuan) > "加入票夹", confirm "使用提示" ("我已了解"). Result appears in Wallet.
-B. Manual entry: camera > "手动录入号码", pick game, enter numbers, pick published issue ("已开奖") > "加入票夹".
+A. Attached demo video: full real-device walkthrough—Home charts & draws, on-device ticket scan, Wallet results, and Settings > About.
+B. Manual entry: camera > "手动录入号码", pick game, enter numbers, pick published issue ("已开奖") > "加入票夹", confirm "使用提示" ("我已了解"). Checked result appears in Wallet.
+C. Scan: camera > "拍摄票据" or "从相册选择" to scan any paper ticket on-device > "识别这张" > "加入票夹".
 
 NETWORK & PRIVACY
-- Camera/Photos: Scan only; photos stay on-device, never uploaded or stored.
+- Camera/Photos: Scan only; photos stay on-device, never uploaded/stored.
 - Public draws: HTTPS GET from Tencent CloudBase (ap-shanghai.app.tcloudbase.com, fixed read key header for rate protection, zero user data), fallback raw.githubusercontent.com.
-- Optional Draw Notifications: when enabled, registers only APNs token, push environment, bundle ID, and toggle state to CloudBase (no identity, tickets, or game choices). Server broadcasts public draws; DrawNotificationService matches pending tickets locally via App Group and alerts only on matches.
-- Local records stay on-device (CloudKit off).
+- Optional Draw Notifications: when enabled, registers only APNs token, environment, bundle ID, and toggle state to CloudBase (no identity, tickets, or games). Server broadcasts public draws; DrawNotificationService matches pending tickets locally via App Group and alerts only on matches.
+- Records stay on-device (CloudKit off).
 
 Support: https://wenjinliuu.github.io/lottery-ios/support.html
 Privacy Policy: https://wenjinliuu.github.io/lottery-ios/
