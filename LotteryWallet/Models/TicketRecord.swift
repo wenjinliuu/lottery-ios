@@ -115,8 +115,13 @@ final class TicketRecord {
 
     // MARK: - 解码缓存（不落库）
 
+    /// 缓存必须绑定源 Data 快照：当 `DrawPushCenter` 等独立 `ModelContext` 写回开奖结果
+    /// 并合并到主上下文时，SwiftData 只会刷新持久化字段 `matchedData` / `numbersData`，
+    /// 不会清空 `@Transient` 属性；不校验源字节就会永远读到旧的空缓存 `[:]`。
     @Transient private var ticketCache: Ticket?
+    @Transient private var ticketCacheSource: Data?
     @Transient private var matchedCache: [SectionKey: [Bool]]?
+    @Transient private var matchedCacheSource: Data?
 
     init(id: String,
          batchId: String,
@@ -186,40 +191,49 @@ final class TicketRecord {
         set { targetStatusRaw = newValue.rawValue }
     }
 
-    /// 号码。首次访问解码一次，之后走内存缓存。
+    /// 号码。首次访问解码一次，之后走内存缓存；源字节变动时自动失效重解。
     var ticket: Ticket {
         get {
-            if let ticketCache { return ticketCache }
-            let decoded = (try? JSONDecoder().decode(Ticket.self, from: numbersData)) ?? Ticket()
+            let currentData = numbersData
+            if let ticketCache, ticketCacheSource == currentData { return ticketCache }
+            let decoded = (try? JSONDecoder().decode(Ticket.self, from: currentData)) ?? Ticket()
             ticketCache = decoded
+            ticketCacheSource = currentData
             return decoded
         }
         set {
+            let encoded = (try? JSONEncoder().encode(newValue)) ?? Data()
             ticketCache = newValue
-            numbersData = (try? JSONEncoder().encode(newValue)) ?? Data()
+            ticketCacheSource = encoded
+            numbersData = encoded
         }
     }
 
-    /// 逐球命中标记。没核对过就是空字典。
+    /// 逐球命中标记。没核对过就是空字典；源字节变动时自动失效重解。
     var matched: [SectionKey: [Bool]] {
         get {
-            if let matchedCache { return matchedCache }
-            guard !matchedData.isEmpty,
-                  let decoded = try? JSONDecoder().decode([SectionKey: [Bool]].self, from: matchedData) else {
+            let currentData = matchedData
+            if let matchedCache, matchedCacheSource == currentData { return matchedCache }
+            guard !currentData.isEmpty,
+                  let decoded = try? JSONDecoder().decode([SectionKey: [Bool]].self, from: currentData) else {
                 matchedCache = [:]
+                matchedCacheSource = currentData
                 return [:]
             }
             matchedCache = decoded
+            matchedCacheSource = currentData
             return decoded
         }
         set {
-            matchedCache = newValue
             // 空字典必须存成**空 Data**，不能存成 `{}` 那两个字节。
             //
             // 「这条记录有没有命中标记」全靠 `matchedData` 是不是空来判断，
             // 而导入恢复时写的正是空字典。存成 `{}` 的话这个判断永远为 false，
             // 补标记的整条路径一次都不会触发 —— 上一版的修复就是这么白做的。
-            matchedData = newValue.isEmpty ? Data() : ((try? JSONEncoder().encode(newValue)) ?? Data())
+            let encoded = newValue.isEmpty ? Data() : ((try? JSONEncoder().encode(newValue)) ?? Data())
+            matchedCache = newValue
+            matchedCacheSource = encoded
+            matchedData = encoded
         }
     }
 

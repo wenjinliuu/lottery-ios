@@ -1,0 +1,37 @@
+{
+  "identifier" : "A4F19E72-8C24-4B8A-9E3B-6D2F7A1C0001",
+  "nonRenewingSubscriptions" : [],
+  "products" : [
+    {
+      "displayPrice" : "19.99",
+      "familyShareable" : true,
+      "internalID" : "60000001",
+      "localizations" : [
+        {
+          "description" : "一次买断，永久解锁无限离线 AI 识票、多张连扫、开奖直达通知及后续同步能力。",
+          "displayName" : "对个号 Pro（永久买断）",
+          "locale" : "zh_Hans"
+        },
+        {
+          "description" : "One-time purchase to permanently unlock unlimited offline AI OCR, multi-ticket scanning, draw notifications, and upcoming sync features.",
+          "displayName" : "对个号 Pro (Lifetime)",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "com.wenjinliu.lotterywallet.pro.lifetime",
+      "referenceName" : "Pro Lifetime",
+      "type" : "NonConsumable"
+    }
+  ],
+  "settings" : {
+    "_failTransactionsEnabled" : false,
+    "_locale" : "zh_Hans",
+    "_storefront" : "HKG",
+    "_storeKitErrors" : []
+  },
+  "subscriptionGroups" : [],
+  "version" : {
+    "major" : 4,
+    "minor" : 0
+  }
+}

@@ -102,7 +102,6 @@ class ReleaseHygieneTests(unittest.TestCase):
             "随机填充",
             "fillRandomSelection",
             "randomDigits",
-            "StoreKit",
             "WKWebView",
             "SFSafariViewController",
             "beian.miit.gov.cn",

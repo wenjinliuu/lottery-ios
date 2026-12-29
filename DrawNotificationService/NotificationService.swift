@@ -12,7 +12,8 @@ final class NotificationService: UNNotificationServiceExtension {
 
     override func didReceive(_ request: UNNotificationRequest,
                              withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void) {
-        guard request.content.userInfo["lottery_type"] != nil else {
+        guard request.content.userInfo["lottery_type"] != nil,
+              ProAccessSnapshot.isAllowedForExtension() else {
             contentHandler(request.content)
             return
         }

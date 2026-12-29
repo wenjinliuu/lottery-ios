@@ -14,6 +14,8 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(BackupCenter.self) private var backupCenter
     @Environment(StoreHealth.self) private var storeHealth
+    @Environment(ProEntitlementStore.self) private var entitlements
+    @Environment(ScanQuotaStore.self) private var scanQuota
 
     /// 票夹角标要的数字：出了结果、用户还没看过的票有几张。
     ///
@@ -93,7 +95,13 @@ struct RootView: View {
         .onChange(of: scenePhase) { _, phase in
             guard !DemoData.isEnabled else { return }
             if phase == .background { autoBackup() }
-            if phase == .active { Task { await DrawPushCenter.shared.refreshOnLaunch() } }
+            if phase == .active {
+                scanQuota.syncMonth()
+                Task {
+                    await entitlements.refreshEntitlements()
+                    await DrawPushCenter.shared.refreshOnLaunch()
+                }
+            }
         }
         .sheet(item: $activeSheet, onDismiss: {
             guard let next = queuedSheet else {
@@ -153,11 +161,13 @@ struct RootView: View {
         }
         .task {
             TintDimming.disable()
+            scanQuota.syncMonth()
+            async let proStart: Void = entitlements.start()
             async let pushRegistration: Void = DrawPushCenter.shared.refreshOnLaunch()
             await drawStore.bootstrap()
             await runStartupChecks()
             startupChecksComplete = true
-            await pushRegistration
+            _ = await (proStart, pushRegistration)
         }
     }
 
@@ -177,7 +187,7 @@ struct RootView: View {
         Task {
             await backupCenter.autoBackup(records: all,
                                           context: context,
-                                          preferring: settings.iCloudBackupEnabled ? .iCloud : .local)
+                                          preferring: (entitlements.isPro && settings.iCloudBackupEnabled) ? .iCloud : .local)
             if backupCenter.items.first != nil { settings.lastBackupAt = Date() }
         }
     }

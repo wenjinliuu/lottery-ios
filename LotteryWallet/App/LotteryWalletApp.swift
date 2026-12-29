@@ -12,6 +12,8 @@ struct LotteryWalletApp: App {
     /// 数据库的健康状态。建库和它一起产生，见 `ModelStore`。
     @State private var storeHealth: StoreHealth
     @State private var backupCenter = BackupCenter()
+    @State private var entitlements = ProEntitlementStore()
+    @State private var scanQuota = ScanQuotaStore()
     #if DEBUG && targetEnvironment(simulator)
     @State private var storeNotificationStatus = "请求系统通知权限"
     #endif
@@ -78,6 +80,8 @@ struct LotteryWalletApp: App {
                 .environment(settings)
                 .environment(storeHealth)
                 .environment(backupCenter)
+                .environment(entitlements)
+                .environment(scanQuota)
                 .preferredColorScheme(settings.colorScheme)
         }
         .modelContainer(container)

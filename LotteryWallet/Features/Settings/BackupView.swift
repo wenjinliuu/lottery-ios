@@ -19,6 +19,7 @@ struct BackupView: View {
     @Environment(AppSettings.self) private var settings
     @Environment(BackupCenter.self) private var center
     @Environment(StoreHealth.self) private var storeHealth
+    @Environment(ProEntitlementStore.self) private var entitlements
     @Environment(ToastCenter.self) private var showToast
     @Environment(CelebrationCenter.self) private var celebrate
     @Query private var records: [TicketRecord]
@@ -33,6 +34,7 @@ struct BackupView: View {
     /// 一遍全部记录 —— 几百条记录编码一次不便宜，而导出是很少点的操作。
     @State private var exportDocument: BackupDocument?
     @State private var isClearConfirmPresented = false
+    @State private var isProPaywallPresented = false
 
     var body: some View {
         Form {
@@ -43,9 +45,19 @@ struct BackupView: View {
                 // 原来「自动备份」「存到 iCloud」两个开关，打开 iCloud 本来就意味着要自动备份，
                 // 两个开关只是让人多想一步「这两个是什么关系」。
                 Section {
-                    Toggle(isOn: Binding(get: { settings.iCloudBackupEnabled },
+                    Toggle(isOn: Binding(get: { entitlements.isPro && settings.iCloudBackupEnabled },
                                          set: { toggleICloud($0) })) {
-                        row("icloud.fill", .cyan, "自动备份到 iCloud")
+                        HStack(spacing: 8) {
+                            row("icloud.fill", .cyan, "自动备份到 iCloud")
+                            if !entitlements.isPro {
+                                Text("PRO")
+                                    .scaledFont(10, weight: .bold)
+                                    .foregroundStyle(BallColor.blue.accentColor)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(BallColor.blue.accentColor.opacity(0.14), in: Capsule())
+                            }
+                        }
                     }
                     .tint(.green)
                 } header: {
@@ -170,6 +182,9 @@ struct BackupView: View {
         } message: { item in
             Text("会从\(item.location.label)永久删除这个文件，无法恢复。本机的记录不受影响。")
         }
+        .sheet(isPresented: $isProPaywallPresented) {
+            ProPaywallView(highlightedFeature: .sync)
+        }
     }
 
     // MARK: - 片段
@@ -283,6 +298,10 @@ struct BackupView: View {
     private func toggleICloud(_ isOn: Bool) {
         guard isOn else {
             settings.iCloudBackupEnabled = false
+            return
+        }
+        guard entitlements.isPro else {
+            isProPaywallPresented = true
             return
         }
         Task {

@@ -15,6 +15,7 @@ struct WalletView: View {
     @State private var filter: WalletFilter = .all
     @State private var expandedBatches: Set<String> = []
     @State private var isChecking = false
+    @State private var refreshController = BallRefreshController()
     /// 正在修改的那张票。
     @State private var editTarget: EntryDraft?
     /// 渲染快照。记录变化时算一次，之后渲染完全不碰 SwiftData 对象。
@@ -115,6 +116,14 @@ struct WalletView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
+                BallPullRefreshSlot(
+                    controller: refreshController,
+                    pullLabel: "下拉核对开奖",
+                    armedLabel: "松手开始对号",
+                    refreshingLabel: "正在核对开奖…",
+                    doneLabel: "核对完成"
+                )
+
                 // LazyVStack 间距设为 0，把卡片间距收进各 Section 内部：
                 // 这样下一组吸顶胶囊会先紧贴上一组胶囊下沿，再 1:1 顺滑顶走，不再隔着一大段空白提前顶跑。
                 LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
@@ -157,6 +166,11 @@ struct WalletView: View {
                 .padding(.top, 4)
                 .padding(.bottom, 28)
             }
+            .ballPullToRefresh(controller: refreshController) {
+                needsRefreeze = true
+                commitSeen()
+                await recheck()
+            }
             .safeAreaInset(edge: .top, spacing: 0) {
                 WalletFilterGlassBar(selection: $filter, counts: counts)
                     .padding(.horizontal, 16)
@@ -187,26 +201,14 @@ struct WalletView: View {
                     .accessibilityLabel("重新核对全部票据")
                 }
             }
-            .refreshable {
-                // **刷新过程中不能重建列表。**
-                //
-                // 原来在这里直接调 rebuild()，等于在下拉刷新还没结束时
-                // 把 ScrollView 的内容整个换掉 —— 系统那个转圈控件跟着丢了状态，
-                // 于是卡在顶上不收，非得手动往上推一把才复位。
-                //
-                // 现在只置一个标记：真正的重排交给 `.task(id:)`，
-                // 等记录变化引发的那次正常重建顺带做掉。
-                needsRefreeze = true
-                commitSeen()
-                // 下拉就是「再核对一遍」，和右上角那颗按钮同一件事，
-                // 所以也给同样的结果提示，别让人以为什么都没发生。
-                await recheck()
-            }
-            // 修改用的是录入页那套完整工作台，保存后照常按 RecordsToken 重排。
             .sheet(item: $editTarget) { draft in
                 EntryFlowView(draft: draft)
             }
             .task(id: RecordsToken(records)) { rebuild() }
+            .onChange(of: DrawPushCenter.shared.settlementRevision) { _, _ in
+                needsRefreeze = true
+                rebuild(using: RecordService(context: context, drawStore: drawStore).allRecords())
+            }
             .onChange(of: filter) { _, _ in applyFilter() }
             // 进票夹时**有条件地**重排：第一次进来、或者离开够久了才重排。
             // 每次切回来都重排的话，去设置看一眼再回来，「新结果」那一区
@@ -289,8 +291,8 @@ struct WalletView: View {
         .padding(.top, 2)
     }
 
-    private func rebuild() {
-        let natural = TicketCard.orderForWallet(TicketCard.snapshot(records))
+    private func rebuild(using source: [TicketRecord]? = nil) {
+        let natural = TicketCard.orderForWallet(TicketCard.snapshot(source ?? records))
         if needsRefreeze {
             frozenRank = Dictionary(uniqueKeysWithValues:
                 natural.enumerated().map { ($0.element.id, $0.offset) })
@@ -389,19 +391,24 @@ struct WalletView: View {
         drawStore.checkingWallet = true
         defer { isChecking = false; drawStore.checkingWallet = false }
         let service = RecordService(context: context, drawStore: drawStore)
+        // 先把通知服务扩展已收到的开奖回执落库，避免主上下文滞后。
+        DrawPushCenter.shared.applyNotificationResults()
         await drawStore.refresh(force: true)
         _ = try? service.reconcileInferredTargets()
         let since = RecordService.recheckSince(Date())
         let today = DateText.day(Date())
         let targets = service.allRecords().filter {
-            $0.targetOpenDate <= today && ($0.status == .pending || $0.status == .prizeFloat ||
-                ($0.status == .won && $0.targetOpenDate >= since))
+            let needsMatchRepair = $0.status.hasResult && !$0.hasMatches
+            let openEligible = $0.targetOpenDate.isEmpty || $0.targetOpenDate <= today
+            return needsMatchRepair
+                || (openEligible && ($0.status == .pending || $0.status == .prizeFloat
+                    || ($0.status == .won && $0.targetOpenDate >= since)))
         }
         for (game, tickets) in Dictionary(grouping: targets, by: \.game) {
             await drawStore.loadRecent(for: game, force: true)
             let years = Set(tickets.compactMap { record -> Int? in
                 let day = record.targetOpenDate.isEmpty ? DateText.day(record.createdAt) : record.targetOpenDate
-                guard day < since || drawStore.draw(matching: record) == nil && day < today else { return nil }
+                guard day < since || (drawStore.draw(matching: record) == nil && day < today) else { return nil }
                 return Int(day.prefix(4))
             })
             for year in years { await drawStore.loadYear(for: game, year: year, force: true) }
@@ -410,7 +417,9 @@ struct WalletView: View {
             if !silent { showToast("核对失败", symbol: "exclamationmark.triangle", feedback: .error) }
             return
         }
-        rebuild()
+        // 直接从同一 ModelContext 取最新落库记录重建快照，确保下拉刷新松手这一帧
+        // 号码球的命中高亮与未命中置灰立刻同步，不依赖 @Query 下一轮异步合并。
+        rebuild(using: service.allRecords())
         // 中奖是这个 App 里最值得庆祝的一刻，静默刷新也要放烟花
         if outcome.won > 0 { celebrate() }
         guard !silent else { return }

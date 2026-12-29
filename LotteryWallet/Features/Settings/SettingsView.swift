@@ -4,15 +4,24 @@ import SwiftData
 struct SettingsView: View {
     @Environment(AppSettings.self) private var settings
     @Environment(DrawStore.self) private var drawStore
+    @Environment(ProEntitlementStore.self) private var entitlements
+    @Environment(ScanQuotaStore.self) private var scanQuota
     @Query private var records: [TicketRecord]
 
     @State private var isRefreshing = false
+    @State private var paywallFeature: ProFeature?
     private var push: DrawPushCenter { DrawPushCenter.shared }
 
-    /// 开关的状态以 `DrawPushCenter` 为准：系统授权被拒时它自己会弹回关。
+    /// 开关的状态以 `DrawPushCenter` 为准：非 Pro 用户尝试开启时引导至永久买断 Pro 介绍页。
     private var pushBinding: Binding<Bool> {
-        Binding(get: { push.isEnabled },
-                set: { isOn in Task { if isOn { await push.enable() } else { await push.disable() } } })
+        Binding(get: { entitlements.isPro && push.isEnabled },
+                set: { isOn in
+                    if isOn && !entitlements.isPro {
+                        paywallFeature = .notifications
+                        return
+                    }
+                    Task { if isOn { await push.enable() } else { await push.disable() } }
+                })
     }
 
 
@@ -22,6 +31,8 @@ struct SettingsView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
+                    proMembershipSection
+
                     settingsSection(footer: "每次打开应用并拿到新开奖数据时，自动核对待开奖的票据。") {
                         Toggle(isOn: $settings.autoCheck) {
                             row("checkmark.circle.fill", .green, "开奖后自动核对")
@@ -31,12 +42,22 @@ struct SettingsView: View {
                         .padding(.vertical, 12)
                     }
 
-                    settingsSection(footer: "票夹有待开奖的票据时，由手机核对并提醒结果。票据不会上传。") {
+                    settingsSection(footer: entitlements.isPro
+                                    ? "票夹有待开奖的票据时，由手机核对并提醒结果。票据不会上传。"
+                                    : "开奖通知为永久买断 Pro 权益。解锁后，票夹有待开奖票据时由手机本地核对并提醒结果，票据不会上传。") {
                         Toggle(isOn: pushBinding) {
                             HStack(spacing: 8) {
                                 row("bell.badge.fill", .red, "开奖通知")
+                                if !entitlements.isPro {
+                                    Text("PRO")
+                                        .scaledFont(10, weight: .bold)
+                                        .foregroundStyle(BallColor.blue.accentColor)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(BallColor.blue.accentColor.opacity(0.14), in: Capsule())
+                                }
                                 Spacer(minLength: 8)
-                                if push.status != .off {
+                                if entitlements.isPro && push.status != .off {
                                     Text(push.status.label)
                                         .font(.footnote)
                                         .foregroundStyle(.secondary)
@@ -203,7 +224,50 @@ struct SettingsView: View {
             .background(Palette.canvas)
             .navigationTitle("设置")
             .task { await drawStore.loadStatus() }
+            .sheet(item: $paywallFeature) { feature in
+                ProPaywallView(highlightedFeature: feature)
+            }
         }
+    }
+
+    private var proMembershipSection: some View {
+        Button {
+            paywallFeature = .ocr
+        } label: {
+            HStack(spacing: 12) {
+                SettingsIcon(symbol: entitlements.isPro ? "checkmark.seal.fill" : "sparkles",
+                             tint: entitlements.isPro ? Palette.live : BallColor.blue.accentColor,
+                             size: 34)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(entitlements.isPro ? "对个号 Pro" : "升级 对个号 Pro")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text(entitlements.isPro
+                         ? entitlements.displayLabel
+                         : "一次性永久买断 · 本月 AI 识票剩余 \(scanQuota.remaining())/\(ScanQuotaStore.monthlyFreeLimit) 次")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
+                }
+                Spacer(minLength: 8)
+                if !entitlements.isPro {
+                    Text("买断")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(BallColor.blue.accentColor)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(BallColor.blue.accentColor.opacity(0.14), in: Capsule())
+                }
+                chevron
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
+            .contentCard(cornerRadius: 20, padding: 0,
+                         tint: entitlements.isPro ? Palette.live : BallColor.blue.accentColor)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("settings.pro.card")
     }
 
     private func settingsSection<Content: View>(header: String? = nil,

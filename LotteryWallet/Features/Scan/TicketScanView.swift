@@ -19,6 +19,8 @@ struct TicketScanView: View {
     @Environment(\.modelContext) private var context
     @Environment(DrawStore.self) private var drawStore
     @Environment(AppSettings.self) private var settings
+    @Environment(ProEntitlementStore.self) private var entitlements
+    @Environment(ScanQuotaStore.self) private var scanQuota
     @Environment(ToastCenter.self) private var showToast
     @Environment(CelebrationCenter.self) private var celebrate
 
@@ -54,6 +56,12 @@ struct TicketScanView: View {
     @State private var manualEntry: ManualEntryHandoff?
     @State private var isResponsibleAlertPresented = false
     @State private var zoneEditorTarget: ZoneEditorTarget?
+    @State private var paywallFeature: ProFeature?
+    @State private var usedStandardFallback = false
+
+    private var activeEngineTier: TicketVisionScanner.EngineTier {
+        scanQuota.canUseAIEngine(isPro: entitlements.isPro) ? .aiEnhanced : .standard
+    }
 
     /// 支持页上「反馈不支持的票」那一节。
     static let unsupportedTicketURL = URL(string: "https://wenjinliuu.github.io/lottery-ios/support.html#unsupported")!
@@ -242,6 +250,9 @@ struct TicketScanView: View {
         .sheet(item: $issuePickerTarget) { target in
             issuePicker(target)
         }
+        .sheet(item: $paywallFeature) { feature in
+            ProPaywallView(highlightedFeature: feature)
+        }
         // 手动录入盖在复核页**上面**，不关掉复核页。
         // 下滑关掉就回到复核页，这张票原样还在、票型也没动过。
         .sheet(item: $manualEntry) { handoff in
@@ -321,6 +332,11 @@ struct TicketScanView: View {
             DisclaimerBanner(text: Disclaimer.scanIntro)
                 .padding(.horizontal, 22)
 
+            if !entitlements.isPro {
+                quotaStatusBanner
+                    .padding(.horizontal, 22)
+            }
+
             if let errorText {
                 Label(errorText, systemImage: "exclamationmark.triangle")
                     .font(.footnote)
@@ -363,6 +379,65 @@ struct TicketScanView: View {
             .padding(.horizontal, 22)
             .padding(.bottom, 22)
         }
+    }
+
+    private var quotaStatusBanner: some View {
+        let remaining = scanQuota.remaining()
+        return Button {
+            paywallFeature = .ocr
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: remaining > 0 ? "sparkles" : "bolt.slash")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(remaining > 0 ? Color.accentColor : Palette.warning)
+                Text(remaining > 0
+                     ? "本月 AI 高精度识票剩余 \(remaining) / \(ScanQuotaStore.monthlyFreeLimit) 次"
+                     : "本月 \(ScanQuotaStore.monthlyFreeLimit) 次 AI 识票已用完，当前使用基础识别")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Spacer(minLength: 4)
+                Text("买断 Pro")
+                    .scaledFont(11, weight: .semibold)
+                    .foregroundStyle(Color.accentColor)
+                Image(systemName: "chevron.right")
+                    .scaledFont(9, weight: .bold)
+                    .foregroundStyle(Color.accentColor)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(Palette.surfaceChip, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("scan.quota.banner")
+    }
+
+    private var standardFallbackBanner: some View {
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: "sparkles")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Color.accentColor)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("本次采用基础视觉识别")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Text("本月 \(ScanQuotaStore.monthlyFreeLimit) 次离线 AI 识别已用完，买断 Pro 解锁无限次 6 模型高精度识别与多张连扫。")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 4)
+            Button("买断 Pro") {
+                paywallFeature = .ocr
+            }
+            .buttonStyle(SecondaryGlassButton(tint: .accentColor))
+            .fixedSize()
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(Color.accentColor.opacity(0.08),
+                    in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     /// 裁切。识别之前必经的一步。
@@ -447,6 +522,9 @@ struct TicketScanView: View {
                 VStack(spacing: 16) {
                     photoCard
                     debugCard
+                    if usedStandardFallback && !entitlements.isPro {
+                        standardFallbackBanner
+                    }
                     ContentUnavailableView {
                         Label("没有识别出票面号码", systemImage: "doc.questionmark")
                     } description: {
@@ -509,6 +587,9 @@ struct TicketScanView: View {
                 VStack(spacing: 16) {
                     photoCard
                     debugCard
+                    if usedStandardFallback && !entitlements.isPro {
+                        standardFallbackBanner
+                    }
                     // 复核页是保存前的最后一道关口，提示摆在号码**上面**，
                     // 不能放页脚 —— 人是从上往下核对的，看完才提醒就晚了。
                     DisclaimerBanner(text: Disclaimer.review,
@@ -1383,6 +1464,7 @@ struct TicketScanView: View {
     private func prescan(_ image: UIImage) {
         prescanTask?.cancel()
         let pending = marks
+        let tier = activeEngineTier
         prescanTask = Task {
             for mark in pending {
                 guard !Task.isCancelled else { return }
@@ -1391,7 +1473,7 @@ struct TicketScanView: View {
                     if let index = marks.firstIndex(where: { $0.id == mark.id }) { marks[index].isResolving = false }
                 }
                 let corrected = await TicketImagePreprocessor.prepare(image, quad: mark.quad)
-                guard var page = try? await TicketVisionScanner.scan(corrected, calendars: drawStore.yearCalendars), !Task.isCancelled else { continue }
+                guard var page = try? await TicketVisionScanner.scan(corrected, calendars: drawStore.yearCalendars, tier: tier), !Task.isCancelled else { continue }
                 polish(&page)
                 // 认的这会儿用户可能已经把这个框拖走、删了，或者自己指定了彩种
                 guard let index = marks.firstIndex(where: { $0.id == mark.id }), marks[index].quad == mark.quad,
@@ -1406,9 +1488,16 @@ struct TicketScanView: View {
     ///
     /// 每张票各走一遍和单张**完全相同**的识别流程（摆正 → 识别 → 校验）。
     private func scanMarks(_ image: UIImage) async {
+        if !entitlements.isPro && marks.count > 1 {
+            locateNotice = "多张票据同拍连扫属于 Pro 权益。可先保留 1 个票框继续识别，或升级 Pro 解锁多张连扫。"
+            paywallFeature = .ocr
+            return
+        }
         prescanTask?.cancel()
         stage = .scanning
         errorText = nil
+        let tier = activeEngineTier
+        usedStandardFallback = !entitlements.isPro && tier == .standard
         var found: [ScannedTicket] = []
         var images: [ScannedTicket.ID: UIImage] = [:]
         var warnings: [String] = []
@@ -1421,14 +1510,15 @@ struct TicketScanView: View {
         for (index, mark) in marks.enumerated() {
             let page: TicketVisionScanner.ScannedPage
             let corrected: UIImage
-            if let ready = prescans[mark.id], ready.quad == mark.quad, ready.forced == mark.forcedGame {
-                // 预识别时已经认过、框也没动：直接用
+            if let ready = prescans[mark.id], ready.quad == mark.quad, ready.forced == mark.forcedGame,
+               ready.page.engineTier == tier {
+                // 预识别时已经认过、框也没动且引擎分级一致：直接用
                 (page, corrected) = (ready.page, ready.image)
                 croppedPreview = corrected
             } else {
                 corrected = await TicketImagePreprocessor.prepare(image, quad: mark.quad)
                 croppedPreview = corrected
-                guard var scanned = try? await TicketVisionScanner.scan(corrected, game: mark.forcedGame, calendars: drawStore.yearCalendars) else {
+                guard var scanned = try? await TicketVisionScanner.scan(corrected, game: mark.forcedGame, calendars: drawStore.yearCalendars, tier: tier) else {
                     missed.append(index + 1)
                     continue
                 }
@@ -1471,6 +1561,9 @@ struct TicketScanView: View {
         if settings.debugVision { debugNotes = notes }
         #endif
         if marks.count > 1 { croppedPreview = nil }
+        if !entitlements.isPro && tier == .aiEnhanced && !found.isEmpty {
+            scanQuota.consumeOne()
+        }
         stage = .review
     }
 
@@ -1496,13 +1589,18 @@ struct TicketScanView: View {
         // 「裁得很准却识别错位」的来源。
         let corrected = await TicketImagePreprocessor.prepare(image, quad: quad)
         croppedPreview = corrected
+        let tier = activeEngineTier
+        usedStandardFallback = !entitlements.isPro && tier == .standard
         do {
-            var page = try await TicketVisionScanner.scan(corrected, calendars: drawStore.yearCalendars)
+            var page = try await TicketVisionScanner.scan(corrected, calendars: drawStore.yearCalendars, tier: tier)
             polish(&page)
             rawText = page.result.rawText
             tickets = page.result.tickets
             ticketImages = page.images
             globalWarnings = page.result.warnings
+            if !entitlements.isPro && tier == .aiEnhanced && !page.result.tickets.isEmpty {
+                scanQuota.consumeOne()
+            }
             #if DEBUG
             applyDebug(page.registration, on: corrected)
             #endif
@@ -1533,6 +1631,7 @@ struct TicketScanView: View {
         stage = .intro
         marks = []
         locateNotice = nil
+        usedStandardFallback = false
         prescanTask?.cancel()
         prescans = [:]
         preview = nil

@@ -19,6 +19,8 @@ final class DrawPushCenter {
 
     private(set) var isEnabled: Bool
     private(set) var status: Status = .off
+    /// 后台或通知扩展回执完成票据结算后递增，通知票夹与首页立刻重建渲染快照。
+    private(set) var settlementRevision = 0
 
     enum Status: Equatable {
         case off
@@ -101,7 +103,10 @@ final class DrawPushCenter {
     func applyNotificationResults() -> Bool {
         guard isEnabled, let container, let store = DrawNotificationStore.shared,
               let files = try? store.receiptFiles(), !files.isEmpty else { return false }
-        let context = ModelContext(container)
+        // 主上下文没有未保存编辑时直接复用 mainContext，保证 SwiftUI @Query 当帧同步刷新；
+        // 有未保存草稿时退回独立上下文避免 rollback 误伤。
+        let usesMain = !container.mainContext.hasChanges
+        let context = usesMain ? container.mainContext : ModelContext(container)
         var updated = false
         for file in files {
             do {
@@ -114,10 +119,11 @@ final class DrawPushCenter {
                 updated = result.tickets > 0 || updated
                 try FileManager.default.removeItem(at: file)
             } catch {
-                context.rollback()
+                if !usesMain { context.rollback() }
                 // Leave the receipt available for the next launch if the wallet cannot save yet.
             }
         }
+        if updated { settlementRevision &+= 1 }
         return updated
     }
 
@@ -321,6 +327,7 @@ final class DrawPushCenter {
         // 独立上下文避免通知写入失败时影响正在录入的票据。
         let context = ModelContext(container)
         guard let outcome = try? settle(with: draw, in: context), outcome.tickets > 0 else { return .unchanged }
+        settlementRevision &+= 1
         guard outcome.notification.winners > 0 else { return .settled }
 
         let content = UNMutableNotificationContent()

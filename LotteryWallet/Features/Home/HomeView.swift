@@ -10,12 +10,30 @@ import UIKit
 struct RecordsToken: Equatable {
     let count: Int
     let latest: Date
+    let settledCount: Int
+    let matchedBytes: Int
+    let prizeCents: Int64
+    let seenCount: Int
 
     init(_ records: [TicketRecord]) {
         count = records.count
         var newest = Date.distantPast
-        for record in records where record.updatedAt > newest { newest = record.updatedAt }
+        var settled = 0
+        var bytes = 0
+        var cents: Int64 = 0
+        var seen = 0
+        for record in records {
+            if record.updatedAt > newest { newest = record.updatedAt }
+            if record.statusRaw != RecordStatus.pending.rawValue { settled += 1 }
+            bytes += record.matchedData.count
+            cents += Int64((record.prizeAmount * 100).rounded())
+            if record.resultSeenAt != nil { seen += 1 }
+        }
         latest = newest
+        settledCount = settled
+        matchedBytes = bytes
+        prizeCents = cents
+        seenCount = seen
     }
 }
 
@@ -66,6 +84,7 @@ struct HomeView: View {
     @State private var isDrawSheetPresented = false
     @State private var statsDetailRoute: StatsDetailRoute?
     @State private var gameSnapshots: [GameRecordSnapshot]?
+    @State private var refreshController = BallRefreshController()
 
     /// 开奖日程也不能在 body 里算。统一在数据变化时算好存下来。
     @State private var todayGames: Set<GameKey> = []
@@ -95,6 +114,14 @@ struct HomeView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
+                BallPullRefreshSlot(
+                    controller: refreshController,
+                    pullLabel: "下拉刷新开奖",
+                    armedLabel: "松手刷新开奖",
+                    refreshingLabel: "正在刷新开奖…",
+                    doneLabel: "已更新"
+                )
+
                 // 外层不再整体加 `.padding(.horizontal, 16)`：
                 // 最新开奖轮播需要整屏宽轨道才能平滑滑到手机物理边缘，不被 16pt 隐形边界截断。
                 VStack(spacing: 14) {
@@ -113,6 +140,9 @@ struct HomeView: View {
                 }
                 .padding(.top, 2)
                 .padding(.bottom, 28)
+            }
+            .ballPullToRefresh(controller: refreshController) {
+                await drawStore.refresh()
             }
             .scrollEdgeEffectStyle(.soft, for: .top)
             .background { HomeAmbientBackdrop() }
@@ -134,8 +164,10 @@ struct HomeView: View {
             )
             .navigationTitle("首页")
             .navigationBarTitleDisplayMode(.inline)
-            .refreshable { await drawStore.refresh() }
             .task(id: RecordsToken(records)) { recompute() }
+            .onChange(of: DrawPushCenter.shared.settlementRevision) { _, _ in
+                recompute()
+            }
             .task(id: drawStore.scheduleToken) { refreshSchedule() }
             .task(id: ChinaClock.year()) {
                 // 最新开奖先显示；日历按年缓存，拿到后再显示准确的今日标记。

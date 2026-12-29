@@ -120,3 +120,20 @@ struct DrawNotificationStore {
         try JSONEncoder().encode(value).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 }
+
+/// 主 App 与通知服务扩展共享的 Pro 权益只读标记（落在 App Group，扩展无需链接 StoreKit）。
+enum ProAccessSnapshot {
+    static let key = "pro.active.v2"
+
+    static func write(isActive: Bool,
+                      defaults: UserDefaults? = UserDefaults(suiteName: DrawNotificationStore.appGroup)) {
+        defaults?.set(isActive, forKey: key)
+    }
+
+    /// 供通知扩展查询：仅当主 App 明确写入 `false`（2.0+ 免费或已到期用户）时拦截；
+    /// 尚未写入（版本升级过渡窗口）时默认放行，避免误杀老买断用户。
+    static func isAllowedForExtension(defaults: UserDefaults? = UserDefaults(suiteName: DrawNotificationStore.appGroup)) -> Bool {
+        guard let defaults, defaults.object(forKey: key) != nil else { return true }
+        return defaults.bool(forKey: key)
+    }
+}

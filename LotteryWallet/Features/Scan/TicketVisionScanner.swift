@@ -20,10 +20,19 @@ enum TicketVisionScanner {
         }
     }
 
+    /// 识别引擎分级：
+    /// - `standard`：仅使用 Apple Vision 基础文字识别（免费版月度 AI 额度用尽后的回退引擎）；
+    /// - `aiEnhanced`：完整自训 6 模型离线 CoreML 引擎（票头/版面/元数据/号码行交叉复核与逐格重建）。
+    enum EngineTier: String, Sendable, Equatable {
+        case standard
+        case aiEnhanced
+    }
+
     /// 一次扫描的产物：识别结果 + 那张票裁切矫正后的正片。
     struct ScannedPage {
         var result = ScanResult()
         var headerGame: GameKey?
+        var engineTier: EngineTier = .aiEnhanced
         /// 按票的 id 存正片，复核和改号的时候贴出来。
         /// 一次只扫一张票，所以这些指向的是同一张图。
         var images: [ScannedTicket.ID: UIImage] = [:]
@@ -43,8 +52,13 @@ enum TicketVisionScanner {
     ///
     /// - Parameter game: 用户在预识别页上自己指定的彩种（票头糊了、机器没认出来的时候）。
     ///   给了就按它来认，不再从票面文字里猜。
-    static func scan(_ image: UIImage, game forced: GameKey? = nil, calendars: [Int: DrawCalendarYear] = [:]) async throws -> ScannedPage {
+    static func scan(_ image: UIImage,
+                     game forced: GameKey? = nil,
+                     calendars: [Int: DrawCalendarYear] = [:],
+                     tier: EngineTier = .aiEnhanced) async throws -> ScannedPage {
         var page = ScannedPage()
+        page.engineTier = tier
+        let useModels = tier == .aiEnhanced
         let fragments = try await recognizeFragments(in: image)
         // **配准跑在识别前面。**
         //
@@ -57,8 +71,8 @@ enum TicketVisionScanner {
             .joined(separator: "\n")
         var welfare = TicketTextParser.hasWelfareIssuer(text)
         var headerGame = welfare ? TicketTextParser.printedWelfareGame(text) : TicketTextParser.namedGame(title)
-        let visualHeader = image.cgImage.flatMap { CoreMLHeaderClassifier.shared?.classify($0) }
-        let visualLayout = image.cgImage.flatMap { CoreMLZoneLayout.shared?.predict($0) }
+        let visualHeader = useModels ? image.cgImage.flatMap { CoreMLHeaderClassifier.shared?.classify($0) } : nil
+        let visualLayout = useModels ? image.cgImage.flatMap { CoreMLZoneLayout.shared?.predict($0) } : nil
         if forced == nil, headerGame == nil, let visualHeader {
             if let predicted = visualHeader.game, visualHeader.gameConfidence >= 0.72 {
                 headerGame = predicted
@@ -69,7 +83,7 @@ enum TicketVisionScanner {
                 return page
             }
         }
-        if forced == nil, !welfare, headerGame == nil, let cgImage = image.cgImage,
+        if useModels, forced == nil, !welfare, headerGame == nil, let cgImage = image.cgImage,
            let label = TicketHeaderModel.shared?.classify(cgImage) {
             welfare = label == .welfare
             headerGame = label.identifiesGame(in: text)
@@ -78,7 +92,7 @@ enum TicketVisionScanner {
         let calendarGame = forced == nil && !welfare && headerGame == nil ? TicketTextParser.calendarGame(text, calendars: calendars) : nil
         var selected = forced ?? headerGame ?? calendarGame ?? (welfare ? nil : TicketTextParser.detectGame(text, guess: false))
         var sevenStarsReading: ModelRowReader.Reading?
-        if !welfare, selected == nil, let classifier = DigitClassifier.shared,
+        if useModels, !welfare, selected == nil, let classifier = DigitClassifier.shared,
            let reading = ModelRowReader.read(image: image, fragments: fragments, game: .qxc,
                                              classifier: classifier, visualLayout: visualLayout, preferLineModel: false),
            ModelFusion.matchesSevenStars(rows: reading.rows, text: text) {
@@ -135,7 +149,7 @@ enum TicketVisionScanner {
         // 即使 Vision 文字层一行号码都没解析出来，只要彩种确定、且属于模型支持的彩种，就先用票头元数据搭一张空票，
         // 让 `ModelRowReader` + `ModelFusion` 有机会按模型整票重建（单式/复式/胆拖/套餐均受票面合计强校验）。
         // 号码区夹不出来、模型没加载、照片里不止一张票时整段跳过。
-        let needsModelRecovery = result.tickets.isEmpty
+        let needsModelRecovery = useModels && result.tickets.isEmpty
         if needsModelRecovery, let game = selected,
            Self.modelRecoverableGames.contains(game) {
             var shell = Self.shellTicket(for: game, text: text)
@@ -159,7 +173,7 @@ enum TicketVisionScanner {
         }
         // **端侧 MetaFieldOCR 元数据补全**：当期号/开奖日/合计/倍数/期数/追加被 Vision 漏读或模糊时，
         // 在模型整票重建之前优先用端侧元数据模型补齐，确保金额校验与开奖日历准确闭合。
-        if result.tickets.count == 1, let cgImage = image.cgImage {
+        if useModels, result.tickets.count == 1, let cgImage = image.cgImage {
             if let vh = visualHeader, result.tickets[0].game == .k8,
                result.tickets[0].playMode.isEmpty, (1...10).contains(vh.k8Pick), vh.k8Confidence >= 0.70 {
                 result.tickets[0].playMode = String(vh.k8Pick)
@@ -183,7 +197,7 @@ enum TicketVisionScanner {
                 }
             }
         }
-        if result.tickets.count == 1, (CoreMLLineReader.shared != nil || DigitClassifier.shared != nil) {
+        if useModels, result.tickets.count == 1, (CoreMLLineReader.shared != nil || DigitClassifier.shared != nil) {
             let beforeRecovery = result.tickets[0].unknownCount
             var recoveredCells = 0
             var searchStrip: CGRect?
