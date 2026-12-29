@@ -13,6 +13,20 @@ struct DrawHistoryView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var game: GameKey
+    @State private var mode: PageMode = .list
+
+    enum PageMode: String, CaseIterable, Identifiable {
+        case list
+        case stats
+
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .list: "开奖列表"
+            case .stats: "号码统计"
+            }
+        }
+    }
 
     /// 从哪个彩种打开。首页「更多」传的是**用户正盯着的那张轮播卡**，
     /// 不再固定从双色球开始。
@@ -29,6 +43,13 @@ struct DrawHistoryView: View {
             VStack(spacing: 10) {
                 gameTabs
                     .padding(.horizontal, 16)
+                Picker("查看方式", selection: $mode) {
+                    ForEach(PageMode.allCases) { item in
+                        Text(item.label).tag(item)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 16)
                 // 彩种之间用分页 TabView 而不是只换内容：这样左右滑动就能切彩种，
                 // 不必每次都回到顶上的芯片条去点。竖向滚动仍然归各页自己。
                 TabView(selection: $game) {
@@ -59,10 +80,21 @@ struct DrawHistoryView: View {
         ScrollView {
             LazyVStack(spacing: 12) {
                 if !rows.isEmpty {
-                    ForEach(rows) { draw in
-                        DrawHistoryRow(game: item, draw: draw)
+                    if mode == .list {
+                        ForEach(rows) { draw in
+                            DrawHistoryRow(game: item, draw: draw)
+                        }
+                        historyFooter(for: item, count: rows.count)
+                    } else {
+                        DrawStatsView(
+                            game: item,
+                            draws: rows,
+                            loadedYears: drawStore.loadedYears(for: item),
+                            nextYearToLoad: drawStore.nextYearToLoad(for: item),
+                            isLoadingOlder: drawStore.isLoadingAnyYear(item),
+                            onLoadOlder: { Task { await drawStore.loadOlderHistory(for: item) } }
+                        )
                     }
-                    historyFooter(for: item, count: rows.count)
                 } else if !state.hasTried || state.isLoading {
                     ProgressView("正在读取往期开奖")
                         .padding(.top, 60)

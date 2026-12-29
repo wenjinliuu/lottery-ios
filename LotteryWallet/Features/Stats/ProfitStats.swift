@@ -53,7 +53,7 @@ struct SettledEntry: Hashable, Sendable {
 }
 
 /// 一天的收支汇总。
-struct ProfitDay: Identifiable, Hashable {
+struct ProfitDay: Identifiable, Hashable, Sendable {
     var date: String
     var day: Date
     /// 当日收盘累计余额，折线画的就是这条。
@@ -69,7 +69,7 @@ struct ProfitDay: Identifiable, Hashable {
     var winRate: Double { count > 0 ? Double(wonCount) / Double(count) * 100 : 0 }
 }
 
-struct GameSpend: Identifiable, Hashable {
+struct GameSpend: Identifiable, Hashable, Sendable {
     var game: GameKey
     var cost: Double
     var prize: Double

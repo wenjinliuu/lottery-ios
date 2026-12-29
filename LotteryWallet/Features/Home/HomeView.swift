@@ -64,6 +64,8 @@ struct HomeView: View {
     @State private var autoScrollResumeAt = Date.distantPast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isDrawSheetPresented = false
+    @State private var statsDetailRoute: StatsDetailRoute?
+    @State private var gameSnapshots: [GameRecordSnapshot]?
 
     /// 开奖日程也不能在 body 里算。统一在数据变化时算好存下来。
     @State private var todayGames: Set<GameKey> = []
@@ -156,6 +158,15 @@ struct HomeView: View {
                              years: availableYears + [Calendar.chinaCalendar.component(.year, from: AppClock.now) - 2],
                              latest: AppClock.now)
             }
+            .navigationDestination(item: $statsDetailRoute) { route in
+                GameStatsDetailView(
+                    snapshots: gameSnapshots ?? GameStatsBuilder.snapshot(records),
+                    initialGame: route.game,
+                    initialRange: range,
+                    periodEnd: periodEnd,
+                    periodLabel: periodLabel
+                )
+            }
             .environment(\.screenWidth, screenWidth)
         }
     }
@@ -171,6 +182,7 @@ struct HomeView: View {
         availableYears = ProfitStats.availableYears(entries: allEntries)
         recomputeSeries()
         jarEntries = nil
+        gameSnapshots = nil
         recomputeJar()
         recomputePeriodStats()
     }
@@ -410,17 +422,11 @@ struct HomeView: View {
                     BallJarView(jar: jar, periodLabel: periodLabel, height: adaptiveJarHeight)
                         .transition(.opacity.combined(with: .scale(scale: 0.98)))
                 } else if chartStyle == HomeChartStyle.grid.rawValue {
-                    VStack(alignment: .leading, spacing: 10) {
-                        ProfitHeatmap(days: series.days, range: range, end: periodEnd,
-                                      width: screenWidth - HomeLayout.pagePadding * 2)
-                            .id(periodLabel)
-                        HStack(spacing: 12) {
-                            heatLegend(Palette.profit, "有中奖")
-                            heatLegend(Palette.loss, "未中奖")
-                        }
-                    }
-                    .padding(.top, 4)
-                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                    ProfitHeatmap(days: series.days, range: range, end: periodEnd,
+                                  width: screenWidth - HomeLayout.pagePadding * 2)
+                        .id("\(range.rawValue)-\(periodLabel)")
+                        .padding(.top, 4)
+                        .transition(.opacity.combined(with: .scale(scale: 0.98)))
                 } else {
                     ProfitFlowChart(series: series, mode: .cumulative)
                         .padding(.top, 4)
@@ -489,17 +495,6 @@ struct HomeView: View {
         .lineLimit(1)
         .minimumScaleFactor(0.82)
         .accessibilityElement(children: .combine)
-    }
-
-    private func heatLegend(_ tint: Color, _ title: String) -> some View {
-        HStack(spacing: 4) {
-            RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                .fill(tint)
-                .frame(width: 9, height: 9)
-            Text(title)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-        }
     }
 
     /// 一分钱都还没结算时，返奖率是 0/0 —— 写成「—」避免误导。
@@ -637,46 +632,22 @@ struct HomeView: View {
             .padding(.horizontal, 4)
     }
 
-    // MARK: - 彩种投入分布（去重瘦身，跟随首页统一时间范围）
+    // MARK: - 彩种投入分布（圆角环形图 + 点击钻取详细统计，跟随首页统一时间范围）
 
     private var spendCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .center, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("彩种投入分布")
-                        .font(.headline)
-                    Text("\(periodLabel) · 本机记录 \(periodStats.ticketCount) 注")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+        SpendDonutCard(
+            items: periodStats.byGame,
+            total: periodStats.cost,
+            ticketCount: periodStats.ticketCount,
+            winRate: periodStats.winRate,
+            periodLabel: periodLabel,
+            onOpenDetail: { game in
+                if gameSnapshots == nil {
+                    gameSnapshots = GameStatsBuilder.snapshot(records)
                 }
-                Spacer(minLength: 8)
-                if periodStats.ticketCount > 0 {
-                    VStack(alignment: .trailing, spacing: 1) {
-                        Text("中奖率")
-                            .scaledFont(10, weight: .medium)
-                            .foregroundStyle(.secondary)
-                        Text(String(format: "%.0f%%", periodStats.winRate))
-                            .font(.system(.title3, design: .rounded, weight: .bold))
-                            .monospacedDigit()
-                            .contentTransition(.numericText())
-                            .foregroundStyle(periodStats.winRate > 0 ? Palette.profit : .primary)
-                    }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel("中奖率 \(String(format: "%.0f%%", periodStats.winRate))")
-                }
+                statsDetailRoute = game.map { .game($0) } ?? .all
             }
-
-            if periodStats.byGame.isEmpty {
-                Text("这一段还没有记录")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
-            } else {
-                SpendBreakdown(items: periodStats.byGame, total: periodStats.cost, limit: periodStats.byGame.count)
-            }
-        }
-        .contentCard(cornerRadius: 22)
+        )
     }
 }
 
@@ -745,295 +716,6 @@ enum HomeRangePreference {
 
     static func save(_ range: ProfitRange, to store: UserDefaults = HomeChartStyle.store) {
         store.set(normalize(range).rawValue, forKey: key)
-    }
-}
-
-// MARK: - 收支热力图
-
-/// 逐日收支方格图。
-struct ProfitHeatmap: View {
-    let days: [ProfitDay]
-    let range: ProfitRange
-
-    private let cell: CGFloat
-    private static let gapSize: CGFloat = 4
-    private var gap: CGFloat { Self.gapSize }
-    private static let minCell: CGFloat = 11
-    private static let maxCell: CGFloat = 26
-
-    private let grid: Grid
-
-    init(days: [ProfitDay], range: ProfitRange, end: Date, width: CGFloat) {
-        self.days = days
-        self.range = range
-        let grid = Self.buildGrid(days: days, range: range, end: end)
-        self.grid = grid
-        let columns = CGFloat(Swift.max(grid.weeks.count, 1))
-        let fitted = (width - Self.gapSize * (columns - 1)) / columns
-        self.cell = Swift.min(Swift.max(fitted.rounded(.down), Self.minCell), Self.maxCell)
-    }
-
-    private struct Grid {
-        let byDay: [String: ProfitDay]
-        let weeks: [[Date?]]
-        let monthLabels: [String]
-    }
-
-    struct WeekSummary: Equatable {
-        let title: String
-        let cost: Double
-        let prize: Double
-        let days: Int
-        let wonDays: Int
-
-        var net: Double { prize - cost }
-        var hitRate: Double { days > 0 ? Double(wonDays) / Double(days) : 0 }
-    }
-
-    @State private var selectedWeek: Int?
-
-    private static func buildGrid(days: [ProfitDay], range: ProfitRange, end periodEnd: Date) -> Grid {
-        var byDay: [String: ProfitDay] = [:]
-        byDay.reserveCapacity(days.count)
-        for day in days where day.count > 0 { byDay[day.date] = day }
-
-        let calendar = Calendar.chinaCalendar
-        let today = calendar.startOfDay(for: periodEnd)
-        let daysWithRecords = days.filter { $0.count > 0 }
-        let firstDay = daysWithRecords.first?.date ?? DateText.day(today)
-        let lastDay = daysWithRecords.last?.date ?? firstDay
-        let startDay = range.startDay(firstDay: firstDay, lastDay: lastDay, now: today)
-        let end = range == .all ? max(today, daysWithRecords.last?.day ?? today) : today
-        guard let start = DateText.parse(startDay) else {
-            return Grid(byDay: byDay, weeks: [], monthLabels: [])
-        }
-        let weekdayIndex = (calendar.component(.weekday, from: start) + 5) % 7
-        guard let gridStart = calendar.date(byAdding: .day, value: -weekdayIndex, to: start) else {
-            return Grid(byDay: byDay, weeks: [], monthLabels: [])
-        }
-
-        var weeks: [[Date?]] = []
-        var cursor = gridStart
-        while cursor <= end {
-            var column: [Date?] = []
-            for _ in 0..<7 {
-                column.append(cursor >= start && cursor <= end ? cursor : nil)
-                guard let next = calendar.date(byAdding: .day, value: 1, to: cursor) else { break }
-                cursor = next
-            }
-            weeks.append(column)
-        }
-
-        var labels: [String] = []
-        var previousMonth = 0
-        for (index, column) in weeks.enumerated() {
-            guard let first = column.compactMap({ $0 }).first else { labels.append(""); continue }
-            let month = calendar.component(.month, from: first)
-            defer { previousMonth = month }
-            if index == 0 {
-                labels.append(column.compactMap { $0 }.count >= 4 ? "\(month)月" : "")
-            } else {
-                labels.append(month == previousMonth ? "" : "\(month)月")
-            }
-        }
-        return Grid(byDay: byDay, weeks: weeks, monthLabels: labels)
-    }
-
-    var body: some View {
-        let grid = self.grid
-        return VStack(alignment: .leading, spacing: 7) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: gap) {
-                    ForEach(Array(grid.weeks.enumerated()), id: \.offset) { index, column in
-                        VStack(alignment: .leading, spacing: 5) {
-                            VStack(spacing: gap) {
-                                ForEach(Array(column.enumerated()), id: \.offset) { _, date in
-                                    cellView(for: date, byDay: grid.byDay)
-                                }
-                            }
-                            .contentShape(Rectangle().inset(by: -(28 - cell) / 2))
-                            .overlay {
-                                if selectedWeek == index {
-                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                        .strokeBorder(Color.primary.opacity(0.35), lineWidth: 1.5)
-                                        .padding(-2)
-                                }
-                            }
-                            .onTapGesture {
-                                selectedWeek = selectedWeek == index ? nil : index
-                            }
-                            .popover(isPresented: .init(
-                                get: { selectedWeek == index },
-                                set: { if !$0 { selectedWeek = nil } }
-                            ), attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
-                                weekPopover(summary(for: column, byDay: grid.byDay))
-                                    .presentationCompactAdaptation(.popover)
-                            }
-                            let label = grid.monthLabels[index]
-                            Text(label.isEmpty ? " " : label)
-                                .scaledFont(10)
-                                .foregroundStyle(.secondary)
-                                .fixedSize()
-                                .frame(width: cell, alignment: .leading)
-                                .allowsHitTesting(false)
-                        }
-                    }
-                }
-                .padding(.vertical, 1)
-            }
-            .defaultScrollAnchor(.trailing)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("逐日收支方格图，共 \(grid.byDay.count) 天有记录")
-    }
-
-    private func summary(for column: [Date?], byDay: [String: ProfitDay]) -> WeekSummary {
-        let dates = column.compactMap { $0 }
-        var cost = 0.0, prize = 0.0, days = 0, wonDays = 0
-        for date in dates {
-            guard let day = byDay[DateText.day(date)] else { continue }
-            cost += day.cost
-            prize += day.prize
-            days += 1
-            if day.prize > 0 { wonDays += 1 }
-        }
-        let title: String
-        if let first = dates.first, let last = dates.last {
-            title = "\(DateText.monthDay(DateText.day(first))) – \(DateText.monthDay(DateText.day(last)))"
-        } else {
-            title = "这一周"
-        }
-        return WeekSummary(title: title, cost: cost, prize: prize, days: days, wonDays: wonDays)
-    }
-
-    private func weekPopover(_ summary: WeekSummary) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(summary.title)
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.secondary)
-            if summary.days == 0 {
-                Text("这一周没有记录")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            } else {
-                row("票面金额", MoneyText.format(summary.cost), .primary)
-                row("奖金", MoneyText.format(summary.prize), .primary)
-                row("收支", MoneyText.format(summary.net), Palette.profitColor(summary.net))
-                row("中奖率", "\(summary.wonDays)/\(summary.days) 天 · \(Int((summary.hitRate * 100).rounded()))%", .secondary)
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .frame(minWidth: 156, alignment: .leading)
-    }
-
-    private func row(_ label: String, _ value: String, _ tint: Color) -> some View {
-        HStack(spacing: 10) {
-            Text(label)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-            Spacer(minLength: 0)
-            Text(value)
-                .font(.caption.weight(.semibold))
-                .monospacedDigit()
-                .foregroundStyle(tint)
-        }
-    }
-
-    @ViewBuilder
-    private func cellView(for date: Date?, byDay: [String: ProfitDay]) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cell > 18 ? 5 : 3, style: .continuous)
-        if let date, let day = byDay[DateText.day(date)], day.count > 0 {
-            shape
-                .fill(color(for: day))
-                .frame(width: cell, height: cell)
-        } else if date != nil {
-            shape
-                .fill(Color.primary.opacity(0.06))
-                .frame(width: cell, height: cell)
-        } else {
-            Color.clear.frame(width: cell, height: cell)
-        }
-    }
-
-    private func color(for day: ProfitDay) -> Color {
-        let scales = HeatTone.scales(days)
-        let level = HeatTone.level(of: day, wins: scales.wins, losses: scales.losses)
-        return (HeatTone.isWin(day) ? Palette.profit : Palette.loss).opacity([0.4, 0.7, 1.0][level])
-    }
-}
-
-// MARK: - 花费占比
-
-/// 一条占比色带 + 明细。金额和百分比都直接写出来，不用去比柱子长短。
-struct SpendBreakdown: View {
-    let items: [GameSpend]
-    let total: Double
-    var limit: Int = 4
-
-    private var visible: [GameSpend] { Array(items.prefix(limit)) }
-    private var otherCost: Double {
-        items.dropFirst(limit).reduce(0) { $0 + $1.cost }
-    }
-
-    private func share(_ cost: Double) -> Double {
-        total > 0 ? cost / total : 0
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            GeometryReader { proxy in
-                HStack(spacing: 2) {
-                    ForEach(items) { item in
-                        Capsule()
-                            .fill(item.game.tint)
-                            .frame(width: Swift.max(proxy.size.width * share(item.cost) - 2, 3))
-                    }
-                }
-            }
-            .frame(height: 8)
-
-            VStack(spacing: 7) {
-                ForEach(visible) { item in
-                    row(color: item.game.tint,
-                        label: item.game.label,
-                        detail: "\(item.count) 注",
-                        cost: item.cost)
-                }
-                if otherCost > 0 {
-                    row(color: .secondary,
-                        label: "其他 \(items.count - limit) 个彩种",
-                        detail: "",
-                        cost: otherCost)
-                }
-            }
-        }
-    }
-
-    private func row(color: Color, label: String, detail: String, cost: Double) -> some View {
-        HStack(spacing: 8) {
-            Circle()
-                .fill(color)
-                .frame(width: 8, height: 8)
-            Text(label)
-                .font(.footnote)
-                .lineLimit(1)
-            if !detail.isEmpty {
-                Text(detail)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 8)
-            Text(String(format: "%.0f%%", share(cost) * 100))
-                .font(.caption2.weight(.medium))
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-            Text(MoneyText.format(cost))
-                .font(.footnote.weight(.semibold))
-                .monospacedDigit()
-                .lineLimit(1)
-                .frame(minWidth: 62, alignment: .trailing)
-        }
     }
 }
 
