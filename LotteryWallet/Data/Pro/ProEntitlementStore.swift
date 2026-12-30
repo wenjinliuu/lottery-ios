@@ -20,12 +20,15 @@ enum ProFeature: String, Identifiable, CaseIterable, Sendable {
     var id: String { rawValue }
 }
 
-/// 2.0 免费转型配置。切换 App Store Connect 为免费下载前核对 `legacyPaidCutoffBuild`。
+/// 2.0 免费转型配置。切换 App Store Connect 为免费下载前核对 `legacyPaidCutoffBuild` 与 `unlockInTestFlight`。
 enum ProConfig {
     /// 首个免费下载版本的构建号门槛：所有低于此构建号的 1.x 付费买断用户自动永久继承 Pro。
     static let legacyPaidCutoffBuild = 385
     /// 语义化版本号门槛（兼容非纯数字原始版本字符串）。
     static let legacyPaidSemverCutoff = "2.0.0"
+    /// TestFlight / Sandbox 自测阶段自动全功能解锁开关（仅在 Sandbox/TF 环境生效，正式 App Store 生产环境永远忽略）。
+    /// 后续在 App Store Connect 建好内购商品并准备测试免费额度与支付流时改为 `false`。
+    static let unlockInTestFlight = true
 }
 
 /// 老买断用户识别规则（纯函数，独立可测）。
@@ -73,11 +76,12 @@ enum LegacyVersionGate {
     }
 }
 
-/// 当前用户的 Pro 权益来源（只有两档：免费版 vs 永久买断 Pro / 老用户自动继承）。
+/// 当前用户的 Pro 权益来源（只有两档：免费版 vs 永久买断 Pro / 老用户自动继承 / TestFlight 体验）。
 enum ProAccessSource: Equatable, Sendable {
     case none
     case legacyPaidUser
     case lifetime
+    case testFlight
 
     var isPro: Bool { self != .none }
 
@@ -86,6 +90,7 @@ enum ProAccessSource: Equatable, Sendable {
         case .none: "免费版"
         case .legacyPaidUser: "早期支持者 · 永久 Pro"
         case .lifetime: "永久买断 Pro"
+        case .testFlight: "TestFlight 体验 · 全功能已解锁"
         }
     }
 }
@@ -105,8 +110,18 @@ final class ProEntitlementStore {
     private(set) var loadError: String?
 
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let isTestFlightBuild: Bool
     @ObservationIgnored private var updatesTask: Task<Void, Never>?
     @ObservationIgnored private var hasStarted = false
+
+    /// 识别当前运行包是否为真机 TestFlight（Sandbox 收据）。模拟器单测环境下恒为 `false`。
+    static var isSandboxReceiptRuntime: Bool {
+        #if targetEnvironment(simulator)
+        return false
+        #else
+        return Bundle.main.appStoreReceiptURL?.lastPathComponent == "sandboxReceipt"
+        #endif
+    }
 
     private enum Keys {
         static let cachedPro = "pro.cached.active.v2"
@@ -130,9 +145,16 @@ final class ProEntitlementStore {
         return isPro ? ProAccessSource.lifetime.label : access.label
     }
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard,
+         isTestFlightOverride: Bool? = nil,
+         unlockInTestFlight: Bool = ProConfig.unlockInTestFlight) {
         self.defaults = defaults
-        if defaults.bool(forKey: Keys.cachedPro) {
+        let tf = isTestFlightOverride ?? Self.isSandboxReceiptRuntime
+        self.isTestFlightBuild = unlockInTestFlight && tf
+        if self.isTestFlightBuild {
+            access = .testFlight
+            ProAccessSnapshot.write(isActive: true)
+        } else if defaults.bool(forKey: Keys.cachedPro) {
             let source = defaults.string(forKey: Keys.cachedLabel) ?? ""
             access = source == "legacy" ? .legacyPaidUser : .lifetime
         }
@@ -190,10 +212,17 @@ final class ProEntitlementStore {
 
         if resolved == .none {
             if let verification = try? await AppTransaction.shared,
-               case .verified(let appTransaction) = verification,
-               LegacyVersionGate.isLegacyPaidVersion(appTransaction.originalAppVersion) {
-                resolved = .legacyPaidUser
+               case .verified(let appTransaction) = verification {
+                if LegacyVersionGate.isLegacyPaidVersion(appTransaction.originalAppVersion) {
+                    resolved = .legacyPaidUser
+                } else if ProConfig.unlockInTestFlight && appTransaction.environment == .sandbox {
+                    resolved = .testFlight
+                }
             }
+        }
+
+        if resolved == .none && isTestFlightBuild {
+            resolved = .testFlight
         }
 
         applyResolvedAccess(resolved)
@@ -286,6 +315,10 @@ final class ProEntitlementStore {
             defaults.set("legacy", forKey: Keys.cachedLabel)
         case .lifetime:
             defaults.set("lifetime", forKey: Keys.cachedLabel)
+        case .testFlight:
+            // 不把 TestFlight 临时解锁写入永久缓存，避免后续关闭开关或切正式包残留
+            defaults.set(false, forKey: Keys.cachedPro)
+            defaults.removeObject(forKey: Keys.cachedLabel)
         }
         ProAccessSnapshot.write(isActive: resolved.isPro)
 

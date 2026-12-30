@@ -96,5 +96,30 @@ final class ProEntitlementTests: XCTestCase {
 
         XCTAssertTrue(ProAccessSource.legacyPaidUser.isPro)
         XCTAssertEqual(ProAccessSource.legacyPaidUser.label, "早期支持者 · 永久 Pro")
+
+        XCTAssertTrue(ProAccessSource.testFlight.isPro)
+        XCTAssertEqual(ProAccessSource.testFlight.label, "TestFlight 体验 · 全功能已解锁")
+    }
+
+    @MainActor
+    func testTestFlightUnlockEnabledOnlyInTestFlightAndDoesNotAffectProduction() throws {
+        let suite = "test.pro.tf.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        // TestFlight 环境 + 开关打开：启动即解锁全功能
+        let tfStore = ProEntitlementStore(defaults: defaults, isTestFlightOverride: true, unlockInTestFlight: true)
+        XCTAssertTrue(tfStore.isPro)
+        XCTAssertEqual(tfStore.access, .testFlight)
+
+        // 生产 App Store 环境：即使开关仍为 true 也不会误解锁免费用户
+        let prodStore = ProEntitlementStore(defaults: defaults, isTestFlightOverride: false, unlockInTestFlight: true)
+        XCTAssertFalse(prodStore.isPro)
+        XCTAssertEqual(prodStore.access, .none)
+
+        // 后续关闭 TestFlight 解锁开关后，TF 也会按免费版走以便自测内购
+        let tfLocked = ProEntitlementStore(defaults: defaults, isTestFlightOverride: true, unlockInTestFlight: false)
+        XCTAssertFalse(tfLocked.isPro)
+        XCTAssertEqual(tfLocked.access, .none)
     }
 }
