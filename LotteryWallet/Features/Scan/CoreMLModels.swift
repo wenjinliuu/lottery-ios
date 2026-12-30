@@ -3,12 +3,12 @@ import CoreML
 import CoreGraphics
 import UIKit
 
-/// 端侧全离线 CoreML 模型族（v3）：
-/// 1. `TicketDetector.mlpackage`   — 全图多票四顶点检测（384×384）
-/// 2. `ZoneLayout.mlpackage`       — 拉正票面三区域定位：票头 / 号码区 / 元数据区（256×192）
-/// 3. `TicketHeaderMeta.mlpackage` — 票头多头视觉识别：9 类彩种 + 5 类玩法 + 追加 + 快乐8选几（128×256）
+/// 端侧全离线 CoreML 模型族（v4，Hugging Face 预训练主干升级：FastViT-T8 / MobileNetV4-Small / ResNet18d-Seq）：
+/// 1. `TicketDetector.mlpackage`   — 全图多票四顶点检测（384×384，FastViT-T8 + FPN，抗叠压/紧挨/截图边框）
+/// 2. `ZoneLayout.mlpackage`       — 拉正票面三区域定位：票头 / 号码区 / 元数据区（256×192，MobileNetV4-Small + CoordConv）
+/// 3. `TicketHeaderMeta.mlpackage` — 票头多头视觉识别：9 类彩种 + 5 类玩法 + 追加 + 快乐8选几（128×256，FastViT-T8 双尺度）
 /// 4. `LotteryLineOCR.mlpackage`   — 号码区整行 CRNN+CTC 序列识别（32×640）
-/// 5. `MetaFieldOCR.mlpackage`     — 元数据行 CRNN+CTC 序列识别：期号/开奖日/合计/倍数/期数/追加（32×512）
+/// 5. `MetaFieldOCR.mlpackage`     — 元数据行 CRNN+CTC 序列识别：期号/开奖日/合计/倍数/期数/追加（32×512，ResNet18d-Seq + BiGRU）
 ///
 /// 所有预处理与后处理均与 `lottery-ocr` 训练脚本逐项对齐，并拆出纯 Swift 静态函数供单元测试直接对拍。
 enum CoreMLBundle {
