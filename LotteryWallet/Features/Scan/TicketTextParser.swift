@@ -926,8 +926,9 @@ enum TicketTextParser {
 
     /// 票底边界（标语、公益金、站号、期号结算区）：一旦进入票底就不再把纯数字粘连行当投注。
     private static func isFooterBoundary(_ line: String) -> Bool {
+        if isSerialLine(line) { return false }
         if isSlogan(line) { return true }
-        return line.range(of: #"开奖期|销售期|开奖号码|奖池|承销|发行中心|理性购买|扫码|地址|出票时间|\d{2}-\d{6}-\d{3}"#,
+        return line.range(of: #"开奖期|销售期|开奖号码|奖池|承销|发行中心|理性购买|扫码|地址|出票时间|(?<![0-9])\d{2}-\d{6}-\d{3}(?![0-9])"#,
                           options: .regularExpression) != nil
     }
 
