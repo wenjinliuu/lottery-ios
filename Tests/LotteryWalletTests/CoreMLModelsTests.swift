@@ -68,6 +68,34 @@ final class CoreMLModelsTests: XCTestCase {
         XCTAssertEqual(strip[16 * 640 + 200], 0, accuracy: 1e-6)
     }
 
+    func testSparseHorizontalRangeCropsCenteredSparseRowAndIgnoresRightSportsStripe() {
+        let width = 1000, height = 44
+        var ink = [Bool](repeating: false, count: width * height)
+        // 模拟居中 1 注排列3（3 个数字落在 x=340..570），同时最右侧 x=940..990 有体彩竖排红边条
+        for x in [345..<370, 440..<468, 540..<566] {
+            for col in x {
+                for y in 6..<38 { ink[y * width + col] = true }
+            }
+        }
+        for col in 940..<990 {
+            for y in 0..<height { ink[y * width + col] = true }
+        }
+        let cropped = CoreMLLineReader.sparseHorizontalRange(
+            ink: ink, width: width, top: 4, bottom: 40, rowColumns: ModelRowReader.sportsRowColumns
+        )
+        XCTAssertEqual(cropped.lowerBound, 345 - 24)
+        XCTAssertEqual(cropped.upperBound, 565 + 25)
+
+        // 满宽大乐透（x=60..810）不裁切，保持全宽 0..<1000
+        for col in 60..<810 where col % 15 < 8 {
+            for y in 6..<38 { ink[y * width + col] = true }
+        }
+        let full = CoreMLLineReader.sparseHorizontalRange(
+            ink: ink, width: width, top: 4, bottom: 40, rowColumns: ModelRowReader.sportsRowColumns
+        )
+        XCTAssertEqual(full, 0..<width)
+    }
+
     func testLineCTCDecodeStripMultipleAndTokenBridge() {
         let T = 12, C = CoreMLLineReader.numClasses
         var probs = [Float](repeating: 0.01, count: T * C)

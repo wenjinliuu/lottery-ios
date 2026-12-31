@@ -47,7 +47,9 @@ enum ModelFusion {
                 text = "模型读行：\(expected) 行号码读成 \(read) 行"
             }
             if read > 0 { text += "，\(confirmed) 个号码和 Vision 一致" }
-            if filled > 0 { text += "，补上 \(filled) 个问号" }
+            if filled > 0 {
+                text += rebuilt && confirmed == 0 ? "，模型读出 \(filled) 个号码" : "，补上 \(filled) 个问号"
+            }
             if disputed > 0 { text += "，\(disputed) 个对不上、已标成问号" }
             return text
         }
@@ -103,6 +105,152 @@ enum ModelFusion {
         }
         if report.filled > 0 || report.disputed > 0 { refreshWarnings(&ticket) }
         return report
+    }
+
+    /// 双引擎协同融合结果：主引擎（`LineNet`）优先；当主引擎漏票、注数与票面合计不符、
+    /// 或留下非冲突问号时，由独立的单字模型（`DigitNet`）接管重建或逐格补救，全 8 彩种生效。
+    struct DualOutcome: Equatable {
+        var report: Report
+        /// 整票结果是否由兜底引擎（`DigitNet`）替代产出。
+        var usedFallback: Bool = false
+        /// 在主引擎基础上由兜底引擎额外补出的问号位数。
+        var rescuedByFallback: Int = 0
+    }
+
+    private static func matchesPrintedTotal(_ ticket: ScannedTicket) -> Bool {
+        guard let total = ticket.totalAmount, total > 0 else { return true }
+        guard ticket.count > 0 else { return false }
+        if abs(ticket.totalCost - total) < 0.5 { return true }
+        if ticket.game == .dlt, !ticket.packageBlockMissing {
+            var copy = ticket
+            if TicketTextParser.reconcileAddOn(&copy) != nil, abs(copy.totalCost - total) < 0.5 {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// 仅用兜底引擎补齐当前票面仍未读出的问号（`-1`）或套餐票缺失区，绝不覆盖任何已确认/已知号码。
+    @discardableResult
+    static func fillRemainingUnknowns(_ ticket: inout ScannedTicket,
+                                      rows: [[GlyphRows.Token]]) -> Report {
+        var report = Report()
+        guard ticket.hasUnknown, !rows.isEmpty else { return report }
+        let rows = ticket.play == .single ? rows : joinWrapped(rows)
+        var slots: [Slot] = []
+        if ticket.play == .single {
+            slots = ticket.lines.indices.filter { !ticket.lines[$0].isEmpty }.map { .line($0) }
+        }
+        if ticket.isPackage || (ticket.play == .system && !ticket.selections.isEmpty) {
+            slots += ticket.game.sections.filter { digits(per: $0) == 2 }.map { .zone($0.key) }
+        }
+        report.expected = slots.count
+        guard !slots.isEmpty else { return report }
+
+        var options = [[Option?]](repeating: [Option?](repeating: nil, count: rows.count), count: slots.count)
+        for (slotIndex, slot) in slots.enumerated() {
+            for (rowIndex, tokens) in rows.enumerated() {
+                options[slotIndex][rowIndex] = option(for: slot, in: ticket, tokens: tokens)
+            }
+        }
+        for (slotIndex, rowIndex) in settle(match(options), options: options) {
+            guard let picked = options[slotIndex][rowIndex] else { continue }
+            let slot = slots[slotIndex]
+            report.read += 1
+            switch slot {
+            case .line(let index):
+                var line = ticket.lines[index]
+                var cursor = 0
+                var filled: [(SectionKey, Int)] = []
+                for section in ticket.game.sections {
+                    var numbers = line[section.key]
+                    for position in numbers.indices {
+                        defer { cursor += 1 }
+                        guard numbers[position] < 0, cursor < picked.values.count,
+                              picked.values[cursor].confidence >= threshold else { continue }
+                        numbers[position] = picked.values[cursor].value
+                        filled.append((section.key, position))
+                    }
+                    line[section.key] = numbers
+                }
+                guard !filled.isEmpty else { continue }
+                let sound = ticket.game.sections.allSatisfy { ordered(line[$0.key], section: $0) }
+                if sound {
+                    report.filled += filled.count
+                    ticket.lines[index] = line
+                }
+            case .zone(let key):
+                guard let section = ticket.game.sections.first(where: { $0.key == key }),
+                      (ticket.selections[key]?.selected.count ?? 0) < section.count,
+                      picked.values.allSatisfy({ $0.confidence >= threshold }) else { continue }
+                var selection = ticket.selections[key] ?? SectionSelection()
+                selection.selected = picked.values.map(\.value)
+                ticket.selections[key] = selection
+                report.filled += selection.selected.count
+            }
+        }
+        if report.filled > 0 { refreshWarnings(&ticket) }
+        return report
+    }
+
+    @discardableResult
+    static func fuseWithFallback(_ ticket: inout ScannedTicket,
+                                 primary: [[GlyphRows.Token]],
+                                 fallbackProvider: () -> [[GlyphRows.Token]]) -> DualOutcome {
+        var first = ticket
+        let r1 = fuse(&first, rows: primary)
+        let firstTotalOK = matchesPrintedTotal(first)
+        if first.isUsable && !first.hasUnknown && r1.disputed == 0 && firstTotalOK {
+            ticket = first
+            return DualOutcome(report: r1)
+        }
+
+        let fallback = fallbackProvider()
+        guard !fallback.isEmpty else {
+            ticket = first
+            return DualOutcome(report: r1)
+        }
+
+        var second = ticket
+        let r2 = fuse(&second, rows: fallback)
+        let secondTotalOK = matchesPrintedTotal(second)
+
+        let secondWinsWhole: Bool
+        if !first.isUsable && second.isUsable {
+            // 主引擎完全没读出票（如排列3 丢首字 `47`），兜底引擎完整重建出可用票
+            secondWinsWhole = true
+        } else if first.isUsable && second.isUsable && r1.disputed == 0 && r2.disputed == 0 {
+            if !firstTotalOK && secondTotalOK && r2.rebuilt {
+                secondWinsWhole = true
+            } else if firstTotalOK == secondTotalOK,
+                      (second.unknownCount < first.unknownCount
+                        || (first.packageBlockMissing && !second.packageBlockMissing)) {
+                secondWinsWhole = true
+            } else {
+                secondWinsWhole = false
+            }
+        } else {
+            secondWinsWhole = false
+        }
+
+        if secondWinsWhole {
+            ticket = second
+            return DualOutcome(report: r2, usedFallback: true)
+        }
+
+        // 主引擎已读出大部分行但仍留有非冲突问号：只拿兜底引擎补问号位，不动已有数字
+        if first.isUsable && first.hasUnknown && r1.disputed == 0 {
+            let rescue = fillRemainingUnknowns(&first, rows: fallback)
+            if rescue.filled > 0 {
+                var mergedReport = r1
+                mergedReport.filled += rescue.filled
+                ticket = first
+                return DualOutcome(report: mergedReport, usedFallback: false, rescuedByFallback: rescue.filled)
+            }
+        }
+
+        ticket = first
+        return DualOutcome(report: r1)
     }
 
     // MARK: - 复式、胆拖

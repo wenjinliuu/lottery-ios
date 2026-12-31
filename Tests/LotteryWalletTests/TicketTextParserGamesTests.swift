@@ -808,4 +808,149 @@ final class WholeTicketDerivationTests: XCTestCase {
         XCTAssertEqual(dg.selections[.back]?.dan, [2])
         XCTAssertEqual(dg.count, 42)
     }
+
+    // MARK: - 2026-12 真机回归：缺空格数字型单式、大乐透缺 + 误读圈码与票头防覆盖
+
+    /// 2026-12 真机三张排列3 组选单式票：Vision 全部读对了数字但吞掉了部分或全部空格
+    /// （`047`、`1 15`、`3 39`）。在正文窗口 + 票面合计强校验下必须完整解析并正确区分组六/组三。
+    func testPickThreeSingleMergedDigitsParseWithTotalVerification() throws {
+        let samples: [(text: String, expected: [Int], mode: String)] = [
+            ("""
+             体彩排列3
+             第26350期 2026年12月30日开奖
+             110310-351761-121236-877660 098813 DrBTEA
+             组选单式票 2倍 合计4元
+             047
+             理性购买影票 享受小小乐趣
+             感谢您为公益事业贡献 1.36元
+             20-020689-101 00130 26/12/30 13:33:52
+             """, [0, 4, 7], "group6"),
+            ("""
+             体彩排列3
+             第26348期 2026年12月28日开奖
+             110310-351261-121234-280332 302509 8AxmBg
+             组选单式票 2倍 合计4元
+             1 15
+             理性购买彩票 享受小小乐趣
+             感谢您为公益事业贡献 1.30元
+             20-020689-101 00008 26/12/28 09:54:43
+             """, [1, 1, 5], "group3"),
+            ("""
+             体彩 排列3
+             第26346期 2026年12月26日开奖
+             110310-350761-121231-832674 058582 m+xF7Q
+             组选单式票 2倍 合计4元
+             3 39
+             一切美好 如"7"而至
+             体影7星影 为生活添影1
+             感谢您为公益事业贡献 1.36元
+             20-020689-101 00002 26/12/26 09:49:43
+             """, [3, 3, 9], "group3"),
+        ]
+        for sample in samples {
+            let ticket = try XCTUnwrap(TicketTextParser.parseTickets(sample.text).first, "没解析出排列3 票")
+            XCTAssertEqual(ticket.game, .pl3)
+            XCTAssertEqual(ticket.play, .single)
+            XCTAssertEqual(ticket.multiple, 2)
+            XCTAssertEqual(ticket.count, 1)
+            XCTAssertEqual(ticket.lines.first?[.nums3], sample.expected)
+            XCTAssertEqual(ticket.lineModes, [sample.mode])
+            XCTAssertEqual(ticket.playMode, sample.mode)
+            XCTAssertEqual(ticket.totalCost, 4, accuracy: 0.001)
+            XCTAssertTrue(TicketTextParser.hasExplicitSinglePlay(sample.text))
+        }
+    }
+
+    /// 跨彩种缺空格数字型单式（排列5 / 3D / 七星彩）在合计对得上时正常救回；
+    /// 票底站号或无前缀无空格 5 位流水号（如 `00084`）依然被三道护栏彻底拦死。
+    func testCrossGameMergedPositionalBetsAndSerialGuard() throws {
+        // 排列5：第一注缺空格 `① 84 4 1 5`，第二注正常，合计 4 元对得上
+        let pl5 = """
+        体彩 排列5
+        第26350期 2026年12月30日开奖
+        110310-276961-120948-260804 322558 v78Bcw
+        直选单式票 1倍 合计4元
+        ① 84 4 1 5
+        ② 1 5 5 2 2
+        感谢您为公益事业贡献 1.48元
+        20-020689-101 00084 26/12/30 13:33:52
+        """
+        let p5 = try XCTUnwrap(TicketTextParser.parseTickets(pl5).first)
+        XCTAssertEqual(p5.lines.map { $0[.nums5] }, [[8, 4, 4, 1, 5], [1, 5, 5, 2, 2]])
+        XCTAssertEqual(p5.totalCost, 4, accuracy: 0.001)
+
+        // 负面护栏：排列5 正文无有效注、票底或正文孤立出现 `00084`，绝不能被当成投注
+        let pl5SerialOnly = """
+        体彩 排列5
+        第26350期 2026年12月30日开奖
+        110310-276961-120948-260804 322558 v78Bcw
+        直选单式票 1倍 合计2元
+        感谢您为公益事业贡献 0.74元
+        00084
+        """
+        XCTAssertTrue(TicketTextParser.parseTickets(pl5SerialOnly).isEmpty, "票底流水号 00084 绝不能被解析成投注")
+
+        let pl5UnspacedInBody = """
+        体彩 排列5
+        第26350期 2026年12月30日开奖
+        直选单式票 1倍 合计2元
+        00084
+        """
+        XCTAssertTrue(TicketTextParser.parseTickets(pl5UnspacedInBody).isEmpty, "无前缀无空格 5 位数不能当排列5 投注")
+
+        // 福彩 3D：缺空格 `组六: 01 5 (1)` + 正常 `单选: 5 0 6 (1)`
+        let fc3d = """
+        玩法:3D-单式 机号:31130622
+        7D92-04AE-1FB5-E411-B960/32798871/C084C
+        组六: 01 5 (1)
+        单选: 5 0 6 (1)
+        开奖期:2026091 26-04-11 合计4元
+        """
+        let d3 = try XCTUnwrap(TicketTextParser.parseTickets(fc3d).first)
+        XCTAssertEqual(d3.lines.map { $0[.nums3] }, [[0, 1, 5], [5, 0, 6]])
+        XCTAssertEqual(d3.lineModes, ["group6", "single"])
+
+        // 七星彩：缺空格 `① 39 5 4 7 7 13`
+        let qxc = """
+        体彩 7星彩
+        第26042期 2026年04月17日开奖
+        110310-251461-120958-368897 772489 Tc5xcQ
+        单式票 1倍 合计2元
+        ① 39 5 4 7 7 13
+        感谢您为公益事业贡献 0.74元
+        """
+        let q7 = try XCTUnwrap(TicketTextParser.parseTickets(qxc).first)
+        XCTAssertEqual(q7.lines.first?[.nums6], [3, 9, 5, 4, 7, 7])
+        XCTAssertEqual(q7.lines.first?[.tail], [13])
+    }
+
+    /// 2026-12 真机大乐透：第一注圈码 ① 被 Vision 认成 `i` 且漏掉 `+`（`i 02 03 07 12 27 07 10`），
+    /// 去掉前导多余数字后前后区同时满足值域与严格升序，不再整注丢失。
+    func testDLTMissingPlusWithMisreadCircledPrefixStillParsesBothLines() throws {
+        let text = """
+        体彩超级大乐香 3C
+        第26150期 2026年12月30日开奖
+        110310-324261-112194-364967 608395 MtkSDW
+        单式票 追加投注1倍 合计6元
+        i 02 03 07 12 27 07 10
+        09 13 15 19 32 05 10
+        购彩买套餐 幸运又简单
+        感谢您为公益事业贡献 2.16元
+        """
+        let ticket = try XCTUnwrap(TicketTextParser.parseTickets(text).first)
+        XCTAssertEqual(ticket.game, .dlt)
+        XCTAssertEqual(ticket.count, 2)
+        XCTAssertTrue(ticket.addOn)
+        XCTAssertEqual(ticket.lines[0][.front], [2, 3, 7, 12, 27])
+        XCTAssertEqual(ticket.lines[0][.back], [7, 10])
+        XCTAssertEqual(ticket.lines[1][.front], [9, 13, 15, 19, 32])
+        XCTAssertEqual(ticket.lines[1][.back], [5, 10])
+        XCTAssertEqual(ticket.totalCost, 6, accuracy: 0.001)
+    }
+
+    func testHasExplicitSinglePlayIgnoresSlogansAndMissingPlayText() {
+        XCTAssertTrue(TicketTextParser.hasExplicitSinglePlay("体彩 排列3\n组选单式票 2倍 合计4元"))
+        XCTAssertFalse(TicketTextParser.hasExplicitSinglePlay("体彩 超级大乐透\n第26150期\n1倍 合计12元"))
+        XCTAssertFalse(TicketTextParser.hasExplicitSinglePlay("体彩 排列3\n感谢您购买单式票为公益事业贡献"))
+    }
 }

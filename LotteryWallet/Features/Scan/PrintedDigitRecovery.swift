@@ -11,11 +11,16 @@ enum PrintedDigitRecovery {
 
     static func fill(_ ticket: inout ScannedTicket, image: CGImage, zone: CGRect, maximumWidth: Int = 480,
                      diagnostics: ((String) -> Void)? = nil) -> Int {
-        guard ticket.play == .single, [.pl5, .qxc].contains(ticket.game),
+        guard ticket.play == .single, [.pl3, .pl5, .qxc].contains(ticket.game),
               let classifier = DigitClassifier.shared else { return 0 }
-        let key: SectionKey = ticket.game == .pl5 ? .nums5 : .nums6
+        let key: SectionKey
+        let count: Int
+        switch ticket.game {
+        case .pl3: (key, count) = (.nums3, 3)
+        case .pl5: (key, count) = (.nums5, 5)
+        default: (key, count) = (.nums6, 6)
+        }
         let lines = ticket.lines.map { $0[key] }
-        let count = ticket.game == .pl5 ? 5 : 6
         guard lines.contains(where: { $0.contains(NumberSet.unknown) }),
               lines.allSatisfy({ $0.count == count }) else { return 0 }
         let area = zone.applying(CGAffineTransform(scaleX: CGFloat(image.width), y: CGFloat(image.height)))
@@ -42,12 +47,13 @@ enum PrintedDigitRecovery {
             glyphs[index] = Glyph(digit: verdict.digit, confidence: verdict.confidence, ink: ink.map { $0 / norm })
         }
 
-        // Identify the printed row using at least three existing readings.
+        // Identify the printed row using existing readings (at least 3 for 5/6-digit rows, 2 for 3-digit rows).
         // A second plausible window or two ticket lines claiming the same ink
         // makes the association ambiguous.
+        let minAnchors = count <= 3 ? 2 : 3
         let matches: [[Int]?] = lines.map { line in
             let known = line.indices.filter { line[$0] >= 0 }
-            guard known.count >= 3 else { return nil }
+            guard known.count >= minAnchors else { return nil }
             let hits = windows.filter { window in
                 // A faint anchor can abstain. A confident contradictory anchor vetoes the row.
                 var agreeing = 0
@@ -58,7 +64,7 @@ enum PrintedDigitRecovery {
                     guard glyph.digit == line[position] else { return false }
                     agreeing += 1
                 }
-                return agreeing >= 3
+                return agreeing >= minAnchors
             }
             return hits.count == 1 ? hits.first : nil
         }

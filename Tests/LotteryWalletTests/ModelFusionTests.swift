@@ -556,4 +556,74 @@ final class ModelFusionTests: XCTestCase {
         XCTAssertEqual(dltEmptyFrontDan.selections[.front]?.selected, [1, 3, 5, 9, 10, 11, 12])
         XCTAssertEqual(dltEmptyFrontDan.selections[.back]?.dan, [2])
     }
+
+    // MARK: - 双引擎协同兜底（LineNet 主读 + DigitNet 兜底重建/逐格补救，全彩种生效）
+
+    func testDualEngineFallbackRescuesDroppedPickThreeTicket() {
+        // 真机 1443 场景：空壳排列3，主引擎 LineNet 漏掉首字 0 只读出 `47`，
+        // 兜底引擎 DigitNet 完整高把握读出 `0 4 7` 且金额（1注×2倍×2元=4元）吻合 → 兜底救回。
+        var ticket = ScannedTicket(game: .pl3)
+        ticket.multiple = 2
+        ticket.totalAmount = 4
+        let outcome = ModelFusion.fuseWithFallback(&ticket, primary: [row("47")]) {
+            [self.row("0 4 7")]
+        }
+        XCTAssertTrue(outcome.usedFallback)
+        XCTAssertTrue(outcome.report.rebuilt)
+        XCTAssertEqual(ticket.lines.map { $0[.nums3] }, [[0, 4, 7]])
+        XCTAssertFalse(ticket.hasUnknown)
+    }
+
+    func testDualEngineFallbackClearsLowConfidenceQuestionMarks() {
+        // 真机 1432 / 1421 场景：主引擎留 1 位低把握问号（`1 l 5`），兜底引擎三位全高把握 → 0 问号。
+        var ticket = ScannedTicket(game: .pl3)
+        ticket.multiple = 2
+        ticket.totalAmount = 4
+        let outcome = ModelFusion.fuseWithFallback(&ticket, primary: [row("1 l 5")]) {
+            [self.row("1 1 5")]
+        }
+        XCTAssertTrue(outcome.usedFallback)
+        XCTAssertEqual(ticket.lines.map { $0[.nums3] }, [[1, 1, 5]])
+        XCTAssertEqual(ticket.unknownCount, 0)
+    }
+
+    func testDualEngineRescuesSingleRemainingUnknownWithoutDiscardingPrimaryRows() {
+        // 多注大乐透：主引擎重建 2 注仅第 2 注留 1 位低把握问号；兜底引擎第 1 注切字失败，但第 2 注完整高把握。
+        // 应保留主引擎第 1 注、并用兜底引擎仅补齐第 2 注的问号。
+        var ticket = ScannedTicket(game: .dlt)
+        ticket.totalAmount = 4
+        let primary = [row("x 05 12 23 30 35 02 11"), row("x 0l 08 17 26 34 06 09")]
+        let fallback = [row("x 05 12 30 35 02 11"), row("x 01 08 17 26 34 06 09")]
+        let outcome = ModelFusion.fuseWithFallback(&ticket, primary: primary) { fallback }
+        XCTAssertFalse(outcome.usedFallback)
+        XCTAssertEqual(outcome.rescuedByFallback, 1)
+        XCTAssertEqual(ticket.lines.count, 2)
+        XCTAssertEqual(ticket.lines[0][.front], [5, 12, 23, 30, 35])
+        XCTAssertEqual(ticket.lines[1][.front], [1, 8, 17, 26, 34])
+        XCTAssertFalse(ticket.hasUnknown)
+    }
+
+    func testDualEngineNeverErasesVisionDisputeAndSkipsFallbackWhenPrimaryIsClean() {
+        // 1. 主引擎已经 0 问号且金额对得上时，不调用兜底闭包（零额外开销）
+        var clean = dlt([([5, 12, 23, 30, 35], [2, 11])])
+        clean.totalAmount = 2
+        var fallbackCalls = 0
+        let cleanOutcome = ModelFusion.fuseWithFallback(&clean, primary: [row(rows[0])]) {
+            fallbackCalls += 1
+            return [self.row(self.rows[0])]
+        }
+        XCTAssertEqual(fallbackCalls, 0)
+        XCTAssertFalse(cleanOutcome.usedFallback)
+
+        // 2. Vision 与主引擎高把握冲突（disputed == 1）时，兜底引擎不得擅自抹掉问号冲突
+        var disputed = dlt([([5, 12, 28, 30, 35], [2, 11])])
+        disputed.totalAmount = 2
+        let disputedOutcome = ModelFusion.fuseWithFallback(&disputed, primary: [row(rows[0])]) {
+            [self.row(self.rows[0])]
+        }
+        XCTAssertFalse(disputedOutcome.usedFallback)
+        XCTAssertEqual(disputedOutcome.rescuedByFallback, 0)
+        XCTAssertEqual(disputedOutcome.report.disputed, 1)
+        XCTAssertEqual(disputed.lines[0][.front], [5, 12, -1, 30, 35])
+    }
 }

@@ -632,6 +632,38 @@ final class CoreMLLineReader {
         return Self.stripMultiple(text: decoded.text, confs: decoded.peaks)
     }
 
+    /// 稀疏行水平紧裁范围（基于局部自适应墨迹掩码 `GlyphRows.inkMask`，免疫纸面明暗渐变与体彩右侧竖排边条）：
+    /// 当整行有效墨迹横向跨度介于 `[40px, 60% 宽)`（如 1 注排列3、后区短行、折行续行）时，
+    /// 裁掉多余左右白边（各留 24px 余量），防止 `preprocessStrip` 的 `p05` 落到白纸上把纸纹阴影放大成黑墨。
+    static func sparseHorizontalRange(ink: [Bool], width: Int, top: Int, bottom: Int,
+                                      rowColumns: Double) -> Range<Int> {
+        guard width >= 400, bottom > top else { return 0..<width }
+        // 福彩保留右侧行尾 `(1)` 倍数括号（扫全宽）；体彩排除右侧竖排「☆中国体育彩票」边条（按 rowColumns 限宽）。
+        let scanLimit = rowColumns < 0.8 ? width : min(width, max(1, Int(Double(width) * rowColumns)))
+        var firstActive = -1
+        var lastActive = -1
+        var activeCols = 0
+        for x in 0..<scanLimit {
+            var count = 0
+            for y in top..<bottom where ink[y * width + x] {
+                count += 1
+                if count >= 2 { break }
+            }
+            if count >= 2 {
+                if firstActive < 0 { firstActive = x }
+                lastActive = x
+                activeCols += 1
+            }
+        }
+        let span = lastActive - firstActive
+        guard activeCols >= 16, firstActive >= 0, span >= 40, span < Int(Double(width) * 0.60) else {
+            return 0..<width
+        }
+        let x0 = max(0, firstActive - 24)
+        let x1 = min(width, lastActive + 25)
+        return (x1 - x0) > 0 && (x1 - x0) < width ? x0..<x1 : 0..<width
+    }
+
     func readZone(_ gray: [UInt8], width: Int, height: Int, rowColumns: Double) -> [[GlyphRows.Token]] {
         guard width > 0, height > 0, gray.count == width * height else { return [] }
         let ink = GlyphRows.inkMask(gray, width: width, height: height)
@@ -642,13 +674,16 @@ final class CoreMLLineReader {
             let y0 = max(0, top - pad), y1 = min(height, bottom + pad)
             let sh = y1 - y0
             guard sh >= 4 else { continue }
-            var slice = [UInt8](repeating: 255, count: width * sh)
+            let xRange = Self.sparseHorizontalRange(ink: ink, width: width, top: top, bottom: bottom, rowColumns: rowColumns)
+            let sw = xRange.count
+            var slice = [UInt8](repeating: 255, count: sw * sh)
             for y in 0..<sh {
-                let srcOff = (y0 + y) * width
-                let dstOff = y * width
-                for x in 0..<width { slice[dstOff + x] = gray[srcOff + x] }
+                let srcOff = (y0 + y) * width + xRange.lowerBound
+                let dstOff = y * sw
+                for x in 0..<sw { slice[dstOff + x] = gray[srcOff + x] }
             }
-            if let read = readStrip(slice, width: width, height: sh), !read.digits.isEmpty {
+            if let read = readStrip(slice, width: sw, height: sh), !read.digits.isEmpty,
+               read.confs.contains(where: { $0 >= 0.75 }) {
                 out.append(Self.makeTokens(digits: read.digits, confs: read.confs,
                                            multiple: read.multiple, top: top, bottom: bottom))
             }

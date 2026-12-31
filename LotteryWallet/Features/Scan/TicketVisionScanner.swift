@@ -154,7 +154,8 @@ enum TicketVisionScanner {
            Self.modelRecoverableGames.contains(game) {
             var shell = Self.shellTicket(for: game, text: text)
             if let vh = visualHeader {
-                if shell.play == .single, !shell.isPackage, vh.playConfidence >= 0.80 {
+                let explicitSingle = TicketTextParser.hasExplicitSinglePlay(text)
+                if shell.play == .single, !shell.isPackage, !explicitSingle, vh.playConfidence >= 0.80 {
                     if vh.isPackage, game == .dlt {
                         shell.isPackage = true
                     } else if let p = vh.play, p != .single {
@@ -206,7 +207,13 @@ enum TicketVisionScanner {
                                                                       game: result.tickets[0].game,
                                                                       classifier: DigitClassifier.shared,
                                                                       visualLayout: visualLayout) {
-                let report = ModelFusion.fuse(&result.tickets[0], rows: reading.rows)
+                var fallbackSnapshot: [[GlyphRows.Token]] = []
+                let outcome = ModelFusion.fuseWithFallback(&result.tickets[0], primary: reading.rows) {
+                    let rows = reading.fallbackRowsProvider?() ?? []
+                    fallbackSnapshot = rows
+                    return rows
+                }
+                let report = outcome.report
                 // 排列3 组选单式由空壳重建时补上每注对应的组三/组六玩法
                 if result.tickets[0].game == .pl3, result.tickets[0].play == .single,
                    result.tickets[0].lineModes.isEmpty, result.tickets[0].playMode.isEmpty,
@@ -222,13 +229,28 @@ enum TicketVisionScanner {
                         result.tickets[0].playMode = only
                     }
                 }
-                let engineTag = reading.usedLineModel ? "LineNet" : "DigitNet"
+                let engineTag: String
+                if outcome.usedFallback {
+                    engineTag = "DigitNet兜底"
+                } else if outcome.rescuedByFallback > 0 {
+                    engineTag = "LineNet+DigitNet"
+                } else {
+                    engineTag = reading.usedLineModel ? "LineNet" : "DigitNet"
+                }
                 let zoneTag = reading.usedVisualZone ? "+VisualZone" : ""
                 registration.debug.notes.append("[\(engineTag)\(zoneTag)] \(report.note)")
                 // 模型读到的每一行附在识别原文后面。两个读数都摆出来，哪一步出的岔子才看得出来。
                 if result.rawText.isEmpty { result.rawText = LayoutSegmenter.lines(fragments) }
+                let primaryDesc = ModelFusion.describe(reading.rows)
+                var descBlock = primaryDesc
+                if (outcome.usedFallback || outcome.rescuedByFallback > 0), !fallbackSnapshot.isEmpty {
+                    let fbDesc = ModelFusion.describe(fallbackSnapshot)
+                    if !fbDesc.isEmpty {
+                        descBlock = primaryDesc.isEmpty ? fbDesc : "\(primaryDesc)\n[DigitNet]\n\(fbDesc)"
+                    }
+                }
                 result.rawText += "\n\n［模型读行·\(engineTag)\(zoneTag)］\(report.note.replacingOccurrences(of: "模型读行：", with: ""))\n"
-                    + ModelFusion.describe(reading.rows)
+                    + descBlock
                 if let source = image.cgImage {
                     searchStrip = reading.zone
                     recoveredCells = PrintedDigitRecovery.fill(&result.tickets[0], image: source, zone: reading.zone) {
@@ -243,7 +265,7 @@ enum TicketVisionScanner {
             // A split OCR serial or total line can clip the original search strip.
             // Registration uses the printed geometry and supplies a second, rectified crop.
             let remaining = result.tickets[0]
-            if remaining.play == .single, [.qxc, .pl5].contains(remaining.game),
+            if remaining.play == .single, [.qxc, .pl5, .pl3].contains(remaining.game),
                remaining.unknownCount > 0 {
                 if let zone = registration.rectified?.cgImage {
                     recoveredCells += PrintedDigitRecovery.fill(&result.tickets[0], image: zone,
@@ -262,7 +284,7 @@ enum TicketVisionScanner {
                     }
                 }
             }
-            if [.qxc, .pl5].contains(remaining.game), beforeRecovery > 0 || remaining.unknownCount > 0 || recoveredCells > 0 {
+            if [.qxc, .pl5, .pl3].contains(remaining.game), beforeRecovery > 0 || remaining.unknownCount > 0 || recoveredCells > 0 {
                 result.rawText += "\n［逐格复核］补上 \(recoveredCells) 位，剩余 \(result.tickets[0].unknownCount) 位"
                 if !recoveryNotes.isEmpty { result.rawText += "\n" + recoveryNotes.joined(separator: "；") }
             }
@@ -271,8 +293,8 @@ enum TicketVisionScanner {
         // 复核页要能把原文摆出来，否则用户只能干瞪眼。
         if result.rawText.isEmpty { result.rawText = LayoutSegmenter.lines(fragments) }
         if needsModelRecovery {
-            let keepEmpty = (forced != nil || headerGame == .qxc || calendarGame != nil)
-                && result.tickets.first.map { [.qxc, .pl5].contains($0.game) } == true
+            let keepEmpty = (forced != nil || headerGame == .qxc || headerGame == .pl3 || calendarGame != nil)
+                && result.tickets.first.map { [.qxc, .pl5, .pl3].contains($0.game) } == true
             if !keepEmpty {
                 result.tickets.removeAll { !$0.isUsable }
             }

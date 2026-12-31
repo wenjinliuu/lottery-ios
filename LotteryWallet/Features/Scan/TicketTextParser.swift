@@ -629,9 +629,25 @@ enum TicketTextParser {
         var second = numbers(in: tail, range: secondSection.range)
         if tail.isEmpty {
             let all = numbers(in: body, range: 1...Swift.max(firstSection.range.upperBound, secondSection.range.upperBound))
-            guard all.count == firstSection.count + secondSection.count else { return nil }
-            first = Array(all.prefix(firstSection.count))
-            second = Array(all.suffix(secondSection.count))
+            let totalCount = firstSection.count + secondSection.count
+            if all.count == totalCount {
+                first = Array(all.prefix(firstSection.count))
+                second = Array(all.suffix(secondSection.count))
+            } else if all.count == totalCount + 1 {
+                // 圈码 ① 被 Vision 误读成 `i`/`l`/`1` 且中间 `+` 也被漏读（如 `i 02 03 07 12 27 07 10`）：
+                // 去掉最前面那一个多余数字后，前后两区同时满足值域与严格升序才采纳。
+                let dropped = Array(all.dropFirst())
+                let candFirst = Array(dropped.prefix(firstSection.count))
+                let candSecond = Array(dropped.suffix(secondSection.count))
+                guard candFirst.allSatisfy(firstSection.range.contains), isAscendingUnique(candFirst),
+                      candSecond.allSatisfy(secondSection.range.contains), isAscendingUnique(candSecond) else {
+                    return nil
+                }
+                first = candFirst
+                second = candSecond
+            } else {
+                return nil
+            }
         }
 
         // 兜底：正则没摘掉的注序号（OCR 把 ① 认成别的写法）会让号码多出一个。
@@ -848,7 +864,7 @@ enum TicketTextParser {
         guard ticket.game == .fc3d || ticket.game == .pl3, ticket.play == .single else {
             return [ticket]
         }
-        let modes = perLineModes(block, game: ticket.game)
+        let modes = perLineModes(block, game: ticket.game, resolvedLines: ticket.lines)
         guard modes.count == ticket.lines.count else { return [ticket] }
         ticket.lineModes = modes
         // 整票只有一种玩法时顺手也写到票级别上，复核页顶上那一行要用
@@ -865,13 +881,27 @@ enum TicketTextParser {
     /// 2. **票头写着「组选」**。体彩排列3 只印「组选单式票」，不说是组三还是
     ///    组六 —— 因为那是由号码本身决定的，见 `groupKind`。
     /// 3. 退回票头声明的玩法（直选单式票之类）。
-    private static func perLineModes(_ block: String, game: GameKey) -> [String] {
+    private static func perLineModes(_ block: String, game: GameKey,
+                                     resolvedLines: [NumberSet] = []) -> [String] {
         let headerMode = detectPlayMode(game: game, text: block)
         let isGroupPick = block.contains("组选")
+        let normalized = normalize(block).split(separator: "\n", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
         var modes: [String] = []
-        for raw in normalize(block).split(separator: "\n", omittingEmptySubsequences: false) {
-            let line = raw.trimmingCharacters(in: .whitespaces)
-            guard !line.isEmpty, let parsed = singleLine(line, game: game) else { continue }
+        var sawHeader = false
+        var sawFooter = false
+        var matchedLines: [NumberSet] = []
+        for line in normalized {
+            guard !line.isEmpty else { continue }
+            if isFooterBoundary(line) { sawFooter = true }
+            if isHeaderBoundary(line) { sawHeader = true }
+            let parsed = singleLine(line, game: game)
+                ?? (!sawFooter ? mergedPositionalLine(line, game: game, sawHeader: sawHeader) : nil)
+            guard let parsed else { continue }
+            // 与 `parseTicket` 的去重顺序对齐，避免粘连合并行触发重复计数
+            if !resolvedLines.isEmpty, !resolvedLines.contains(parsed.numbers) { continue }
+            if matchedLines.contains(parsed.numbers) { continue }
+            matchedLines.append(parsed.numbers)
             let own = detectPlayMode(game: game, text: line)
             if !own.isEmpty {
                 modes.append(own)
@@ -881,7 +911,82 @@ enum TicketTextParser {
                 modes.append(headerMode)
             }
         }
+        if modes.count == resolvedLines.count { return modes }
+        if isGroupPick, !resolvedLines.isEmpty {
+            return resolvedLines.map { groupKind(of: $0[.nums3]) }
+        }
         return modes
+    }
+
+    /// 票面正文开始锚点（流水号/玩法/合计行之后进入投注区）。
+    private static func isHeaderBoundary(_ line: String) -> Bool {
+        if isSerialLine(line) { return true }
+        return line.range(of: "单式|复式|胆拖|套餐|合计|倍数|玩法", options: .regularExpression) != nil
+    }
+
+    /// 票底边界（标语、公益金、站号、期号结算区）：一旦进入票底就不再把纯数字粘连行当投注。
+    private static func isFooterBoundary(_ line: String) -> Bool {
+        if isSlogan(line) { return true }
+        return line.range(of: #"开奖期|销售期|开奖号码|奖池|承销|发行中心|理性购买|扫码|地址|出票时间|\d{2}-\d{6}-\d{3}"#,
+                          options: .regularExpression) != nil
+    }
+
+    /// 仅在 `parseTicket` 正文窗口内使用、且必须过票面合计金额强校验的「缺空格数字型投注行」兜底。
+    ///
+    /// Apple Vision 对宽间距单数字常吞空格（真机实测排列3 `0 4 7` → `047`、`1 1 5` → `1 15`、
+    /// `3 3 9` → `3 39`，以及排列5 `84 4 1 5` / 3D `组六: 01 5` / 七星彩 `39 5 4 7 7 13`）。
+    /// 不放宽 `positionalValues` / `singleLineForTesting` 的独立单行门闸，而是严格限死在：
+    /// 1. 必须位于正文窗口内（票底/站号行以下永不进入）；
+    /// 2. 排列5/七星彩没有行首注序号时禁止整串无空格数字（彻底挡死 `00084` / `26088` 这类 5 位流水号）；
+    /// 3. 最终合并注数必须与票面印的 `合计N元` 严格对平才采纳。
+    private static func mergedPositionalLine(_ line: String,
+                                             game: GameKey,
+                                             sawHeader: Bool) -> (numbers: NumberSet, multiple: Int?)? {
+        guard [.pl3, .pl5, .fc3d, .qxc].contains(game) else { return nil }
+        guard !isSerialLine(line),
+              line.range(of: #"合计|第\s*\d|开奖|20\d{2}|[元￥¥]"#, options: .regularExpression) == nil else {
+            return nil
+        }
+        let multiple = lineMultiple(line)
+        let candidateBodies: [String] = {
+            var list: [String] = []
+            if let b = betBody(line) { list.append(b) }
+            if hasOrphanClosingParen(line), let b = betBody(line, stripOrphanToken: true) { list.append(b) }
+            return list
+        }()
+        let trimmedRaw = line.trimmingCharacters(in: .whitespaces)
+        for rawBody in candidateBodies {
+            let body = rawBody.trimmingCharacters(in: .whitespaces)
+            guard !body.isEmpty else { continue }
+            // 仅允许纯半角阿拉伯数字与空白，彻底杜绝英文字母串（如 `DrBTEA` / `WER`）混入
+            guard body.allSatisfy({ $0.isWhitespace || ($0.isASCII && $0.isNumber) }) else { continue }
+            let hadPrefix = body != trimmedRaw
+            let groups = body.split(whereSeparator: \.isWhitespace)
+            let digits = body.compactMap { ch -> Int? in
+                guard let ascii = ch.asciiValue, ascii >= 48, ascii <= 57 else { return nil }
+                return Int(ascii - 48)
+            }
+            switch game {
+            case .pl3, .fc3d:
+                guard digits.count == 3, (hadPrefix || sawHeader) else { continue }
+                return (NumberSet([.nums3: digits]), multiple)
+            case .pl5:
+                // 无行首前缀时要求至少有空格分成两段以上，避免 5 位站号/期号（如 `00084`/`26088`）误入
+                guard digits.count == 5, (hadPrefix || (sawHeader && groups.count >= 2)) else { continue }
+                return (NumberSet([.nums5: digits]), multiple)
+            case .qxc:
+                guard hadPrefix || (sawHeader && groups.count >= 2) else { continue }
+                if digits.count == 7 {
+                    return (NumberSet([.nums6: Array(digits.prefix(6)), .tail: [digits[6]]]), multiple)
+                }
+                if digits.count == 8, digits[6] == 1, digits[7] <= 4 {
+                    return (NumberSet([.nums6: Array(digits.prefix(6)), .tail: [10 + digits[7]]]), multiple)
+                }
+            default:
+                continue
+            }
+        }
+        return nil
     }
 
     /// 组选票是组三还是组六，看号码有没有重复：
@@ -930,17 +1035,23 @@ enum TicketTextParser {
 
         var selections: [SectionKey: SectionSelection] = [:]
         var singleLines: [NumberSet] = []
+        var orderedSingleEntries: [(order: Int, numbers: NumberSet)] = []
+        var mergedPositionalCandidates: [(order: Int, numbers: NumberSet, multiple: Int?)] = []
         var lineMultiples: [Int] = []
         /// 复式、胆拖票上还没有归属的无标签号码。
         var orphans: [Int] = []
         /// 看着像一注、但号码个数多到救不回来的行数。
         var overfull = 0
         var packageHeader = false
+        var sawHeader = false
+        var sawFooter = false
         /// 上一行的标签，用来接住没有标签的续行。
         var openLabel: (key: SectionKey, isDan: Bool)?
 
-        for line in lines {
+        for (lineIndex, line) in lines.enumerated() {
             guard !line.isEmpty else { openLabel = nil; continue }
+            if isFooterBoundary(line) { sawFooter = true }
+            if isHeaderBoundary(line) { sawHeader = true }
 
             if game == .dlt, singleLines.isEmpty, selections.isEmpty,
                line.filter({ !$0.isWhitespace }).range(of: #"^(?:(?:体彩)?(?:超级)?大乐透)?套餐票?(?=$|追加|[0-9]|合计|倍数)"#,
@@ -1026,7 +1137,10 @@ enum TicketTextParser {
             if ticket.play == .single {
                 if let parsed = singleLine(line, game: game, expectedK8Count: expectedK8Count) {
                     singleLines.append(parsed.numbers)
+                    orderedSingleEntries.append((lineIndex, parsed.numbers))
                     if let multiple = parsed.multiple { lineMultiples.append(multiple) }
+                } else if !sawFooter, let merged = mergedPositionalLine(line, game: game, sawHeader: sawHeader) {
+                    mergedPositionalCandidates.append((lineIndex, merged.numbers, merged.multiple))
                 } else if looksLikeOverfullBet(line, game: game) {
                     // 读出来的号码比一注还多，而且 `trimStray` 没救回来。
                     // 说不出哪个是多余的，只能整注丢 —— 但要让用户看见。
@@ -1093,13 +1207,32 @@ enum TicketTextParser {
         let transaction = transactionLines.joined(separator: "\n")
         ticket.totalAmount = extractTotal(transaction) ?? extractTotal(playText)
         ticket.multiple = extractMultiple(transaction) ?? extractMultiple(playText) ?? lineMultiples.first ?? 1
+        ticket.addOn = detectAddOn(playText)
+        ticket.periods = extractPeriods(block)
+        // 缺空格数字型投注行（排列3/5、3D、七星彩）：仅在现有注数和票面合计对不上、
+        // 且合并正文内的粘连数字行之后注数×倍数×期数×单价**严格等于票面合计**时才采纳。
+        if ticket.play == .single, selections.isEmpty, !mergedPositionalCandidates.isEmpty,
+           let total = ticket.totalAmount, total > 0 {
+            let currentMatches = ticket.count > 0 && abs(ticket.totalCost - total) < 0.01
+            if !currentMatches {
+                let mergedOrdered = (orderedSingleEntries + mergedPositionalCandidates.map { ($0.order, $0.numbers) })
+                    .sorted { $0.order < $1.order }
+                    .map(\.numbers)
+                let combined = dedupe(mergedOrdered)
+                let candMult = extractMultiple(transaction) ?? extractMultiple(playText)
+                    ?? lineMultiples.first ?? mergedPositionalCandidates.compactMap(\.multiple).first ?? 1
+                let candCost = Double(combined.count * candMult * max(ticket.periods, 1)) * ticket.unitPrice
+                if !combined.isEmpty, abs(candCost - total) < 0.01 {
+                    ticket.lines = combined
+                    ticket.multiple = candMult
+                }
+            }
+        }
         // 快乐8：玩法说选几，每一注就必须正好几个号。读出来对不上的那几注
         // 多半是把机号或金额当成号码了，宁可丢掉也不要留一注错的。
         if game == .k8, let want = Int(ticket.playMode) {
             ticket.lines = ticket.lines.filter { $0[.nums].count == want }
         }
-        ticket.addOn = detectAddOn(playText)
-        ticket.periods = extractPeriods(block)
         if ticket.unknownCount > 0 {
             ticket.warnings.append("有 \(ticket.unknownCount) 位号码没认出来，点那颗问号球补一下")
         }
@@ -1332,6 +1465,16 @@ enum TicketTextParser {
         if text.contains("胆拖") || text.range(of: "红胆|前区胆|后区胆|胆码|拖码", options: .regularExpression) != nil { return .dantuo }
         if text.contains("复式") || text.range(of: "红复|蓝复|第\\s*[①②③④⑤⑥1-6]\\s*位", options: .regularExpression) != nil { return .system }
         return .single
+    }
+
+    /// 票面正文（排除广告标语）是否明印「单式」。
+    /// 明印单式票时绝不允许视觉票头分类模型反向覆盖成复式/胆拖/套餐。
+    static func hasExplicitSinglePlay(_ text: String) -> Bool {
+        normalize(text)
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !isSlogan($0) }
+            .contains { $0.contains("单式") }
     }
 
     /// 追加。

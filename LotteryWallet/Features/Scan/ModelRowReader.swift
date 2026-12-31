@@ -17,6 +17,8 @@ enum ModelRowReader {
         /// 本次实际走的行读取引擎与号码区来源（供调试日志透出）。
         var usedLineModel: Bool = false
         var usedVisualZone: Bool = false
+        /// 当主引擎（`LineNet`）漏票、金额对不上或留有非冲突问号时，按需在同一号码区上调用单字模型 `DigitNet`。
+        var fallbackRowsProvider: (() -> [[GlyphRows.Token]])? = nil
     }
 
     /// 找行投影只看左侧这么多列：福彩排除行尾顶天立地的 `(1)` 括号（60%），
@@ -80,9 +82,20 @@ enum ModelRowReader {
             rows = GlyphRows.read(zone.pixels, width: zone.width, height: zone.height,
                                   rowColumns: rowColumns, classifier: classifier)
         }
+        var fallbackRowsProvider: (() -> [[GlyphRows.Token]])?
+        if usedLineModel, let classifier {
+            let pixels = zone.pixels
+            let zw = zone.width
+            let zh = zone.height
+            fallbackRowsProvider = {
+                GlyphRows.read(pixels, width: zw, height: zh,
+                               rowColumns: rowColumns, classifier: classifier)
+            }
+        }
         let rect = CGRect(x: bounds.left / Double(width), y: bounds.top / Double(height),
                           width: (bounds.right - bounds.left) / Double(width),
                           height: (bounds.bottom - bounds.top) / Double(height))
-        return Reading(rows: rows, zone: rect, usedLineModel: usedLineModel, usedVisualZone: usedVisualZone)
+        return Reading(rows: rows, zone: rect, usedLineModel: usedLineModel,
+                       usedVisualZone: usedVisualZone, fallbackRowsProvider: fallbackRowsProvider)
     }
 }

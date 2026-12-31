@@ -91,24 +91,31 @@ struct NumberGrid: Equatable {
         guard mask.height > 0, span.lowerBound <= span.upperBound else { return [] }
         let width = Double(span.upperBound - span.lowerBound + 1)
         let profile = mask.rowProfile(rows: 0...(mask.height - 1), columns: span)
-        var found: [Candidate] = []
-        for band in InkMask.runs(profile, above: width * 0.05) {
-            // 一两个像素高的是噪点，不是一行字
-            guard band.upperBound - band.lowerBound + 1 >= 3 else { continue }
-            let runs = InkMask.runs(mask.columnProfile(rows: band, columns: span), above: 0)
-            let segments = merging(runs.map {
-                (span.lowerBound + $0.lowerBound)...(span.lowerBound + $0.upperBound)
-            })
-            // 上限给得宽：票面上号码左右还杵着注序号、玩法标签、倍数，
-            // 而中文标签常常被切成好几段（`组` 是 纟+且 两段，`六` 还能再拆）。
-            // 卡得紧的话整行被判掉 —— 实测福彩 3D 每行切出 11 段，
-            // 卡在 5 段就是「候选行 0 条」，一注都读不出来。
-            // 该留哪几列交给 `window` 按列距规律去挑，不在这里瞎砍。
-            guard segments.count <= columns + 8,
-                  segments.count >= Swift.max(1, columns - 2) else { continue }
-            found.append(Candidate(band: band, segments: segments))
+        func extract(above threshold: Double) -> [Candidate] {
+            var found: [Candidate] = []
+            for band in InkMask.runs(profile, above: threshold) {
+                // 一两个像素高的是噪点，不是一行字
+                guard band.upperBound - band.lowerBound + 1 >= 3 else { continue }
+                let runs = InkMask.runs(mask.columnProfile(rows: band, columns: span), above: 0)
+                let segments = merging(runs.map {
+                    (span.lowerBound + $0.lowerBound)...(span.lowerBound + $0.upperBound)
+                })
+                // 上限给得宽：票面上号码左右还杵着注序号、玩法标签、倍数，
+                // 而中文标签常常被切成好几段（`组` 是 纟+且 两段，`六` 还能再拆）。
+                // 卡得紧的话整行被判掉 —— 实测福彩 3D 每行切出 11 段，
+                // 卡在 5 段就是「候选行 0 条」，一注都读不出来。
+                // 该留哪几列交给 `window` 按列距规律去挑，不在这里瞎砍。
+                guard segments.count <= columns + 8,
+                      segments.count >= Swift.max(1, columns - 2) else { continue }
+                found.append(Candidate(band: band, segments: segments))
+            }
+            return found
         }
-        return found
+        let primary = extract(above: width * 0.05)
+        if !primary.isEmpty || columns > 3 { return primary }
+        // 排列3/3D 单注只有 3 个细笔画数字（如 `1 1 5`），横向总墨量常仅占 2%–4%，
+        // 5% 下限会把整行漏掉；仅在主阈值完全找不到候选行时放宽到 1.5%。
+        return extract(above: width * 0.015)
     }
 
     /// 每一条墨迹带切出了几段 —— **不过任何筛子**，只给调试图看。
